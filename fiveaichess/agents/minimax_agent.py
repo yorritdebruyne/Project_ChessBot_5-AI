@@ -23,10 +23,8 @@ when they are not relevant anymore.
 """
 
 # TODO: Re-run the symmetry test after every change to the search
-# TODO: Add mate score constant (e.g. MATE = 100000) and return -MATE + ply when checkmated,
-#       so the agent prefers the fastest mate
 # Draw handling is implemented for stalemate, insufficient material and the
-# 75-move rule. Add repetition and 50-move-rule handling explicitly if needed.
+# 75-move rule. Repetition is handled during search.
 
 
 class MinimaxAgent(Agent):
@@ -47,6 +45,7 @@ class MinimaxAgent(Agent):
                 chess.QUEEN: 900,
                 chess.KING: 20000
             }
+        self.MATE_SCORE = 100_000
         self.iteration_results: list[tuple[int, Move, float, int]] = []
         # TODO: Add transposition table (dict: zobrist hash -> depth, score, flag, best move)
         #       Use chess.polyglot.zobrist_hash(board) as key
@@ -147,7 +146,15 @@ class MinimaxAgent(Agent):
 
     # TODO: Probe the transposition table at the start, store the result at the end
     # TODO: Later: late move reductions, extensions (check, singular) (lecture 8)
-    def alphabeta(self, board : Board, depth : int, alpha : float, beta : float, maximizing_player : bool):
+    def alphabeta(
+        self,
+        board: Board,
+        depth: int,
+        alpha: float,
+        beta: float,
+        maximizing_player: bool,
+        ply: int = 0,
+    ):
         self.nodes += 1 # Nodes expanded
 
         if self.nodes % 1024 == 0 and time.perf_counter() >= self.search_deadline:
@@ -155,18 +162,19 @@ class MinimaxAgent(Agent):
 
         if board.is_checkmate():
             if board.turn == chess.WHITE:
-                return -100000
-            return 100000
+                return -self.MATE_SCORE + ply
+            return self.MATE_SCORE - ply
 
         if (
             board.is_stalemate()
             or board.is_insufficient_material()
             or board.is_seventyfive_moves()
+            or board.is_repetition(3)
         ):
             return 0
 
         if depth == 0:
-            return self.quiescence(board, alpha, beta)
+            return self.quiescence(board, alpha, beta, ply)
 
         # Use sorted order
         ordered_moves = self.order_moves(board)
@@ -179,7 +187,7 @@ class MinimaxAgent(Agent):
                 board.push(move)
                 # Calculate new value
                 try:
-                    value = self.alphabeta(board, depth - 1, alpha, beta, False)
+                    value = self.alphabeta(board, depth - 1, alpha, beta, False, ply + 1)
                 finally:
                     # Reverse move even if the search is interrupted by a timeout
                     board.pop()
@@ -200,7 +208,7 @@ class MinimaxAgent(Agent):
                 board.push(move)
                 # Evaluate recursively
                 try:
-                    value = self.alphabeta(board, depth - 1, alpha, beta, True)
+                    value = self.alphabeta(board, depth - 1, alpha, beta, True, ply + 1)
                 finally:
                     # Reverse move even if the search is interrupted by a timeout
                     board.pop()
@@ -219,7 +227,7 @@ class MinimaxAgent(Agent):
     # Extends the search for captures and promotions to avoid evaluating a
     # position in the middle of a tactical exchange. Tactical moves are
     # ordered by the existing MVV-LVA-style capture score.
-    def quiescence(self, board: Board, alpha: float, beta: float):
+    def quiescence(self, board: Board, alpha: float, beta: float, ply: int = 0):
         self.nodes += 1
 
         if self.nodes % 1024 == 0 and time.perf_counter() >= self.search_deadline:
@@ -227,10 +235,15 @@ class MinimaxAgent(Agent):
 
         if board.is_checkmate():
             if board.turn == chess.WHITE:
-                return -100000
-            return 100000
+                return -self.MATE_SCORE + ply
+            return self.MATE_SCORE - ply
 
-        if board.is_stalemate() or board.is_insufficient_material():
+        if (
+            board.is_stalemate()
+            or board.is_insufficient_material()
+            or board.is_seventyfive_moves()
+            or board.is_repetition(3)
+        ):
             return 0
 
         stand_pat = self.utility.board_value(board)
@@ -260,7 +273,7 @@ class MinimaxAgent(Agent):
             for move in tactical_moves:
                 board.push(move)
                 try:
-                    value = self.quiescence(board, alpha, beta)
+                    value = self.quiescence(board, alpha, beta, ply + 1)
                 finally:
                     board.pop()
 
@@ -277,7 +290,7 @@ class MinimaxAgent(Agent):
         for move in tactical_moves:
             board.push(move)
             try:
-                value = self.quiescence(board, alpha, beta)
+                value = self.quiescence(board, alpha, beta, ply + 1)
             finally:
                 board.pop()
 
@@ -355,7 +368,14 @@ class MinimaxAgent(Agent):
                 
                     search_board.push(move)
                     try:
-                        value = self.alphabeta(search_board, depth - 1, alpha, beta, not maximizing_player)
+                        value = self.alphabeta(
+                            search_board,
+                            depth - 1,
+                            alpha,
+                            beta,
+                            not maximizing_player,
+                            ply=1,
+                        )
                     finally:
                         search_board.pop()
                     
