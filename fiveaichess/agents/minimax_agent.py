@@ -49,10 +49,11 @@ class MinimaxAgent(Agent):
         self.iteration_results: list[tuple[int, Move, float, int]] = []
         # TODO: Add transposition table (dict: zobrist hash -> depth, score, flag, best move)
         #       Use chess.polyglot.zobrist_hash(board) as key
-        # TODO: Add killer moves (2 per ply) and history table for move ordering
+        self.killer_moves: dict[int, list[Move]] = {}
+        self.history_scores: dict[tuple[chess.Color, int, int], int] = {}
 
     # Sort moves in order to make alpha-beta pruning faster
-    def order_moves(self, board: Board):
+    def order_moves(self, board: Board, ply: int = 0):
         captures = []
         promotions = []
         checks = []
@@ -74,7 +75,41 @@ class MinimaxAgent(Agent):
         captures.sort(key=lambda move: self.capture_score(board, move), reverse=True)
         promotions.sort(key=lambda move: self.piece_values[move.promotion], reverse=True)
 
+        killers = self.killer_moves.get(ply, [])
+        others.sort(
+            key=lambda move: (
+                len(killers) - killers.index(move) if move in killers else 0,
+                self.history_scores.get(
+                    (board.turn, move.from_square, move.to_square),
+                    0,
+                ),
+            ),
+            reverse=True,
+        )
+
         return captures + promotions + checks + others
+
+    def _is_quiet_move(self, board: Board, move: Move) -> bool:
+        return (
+            not board.is_capture(move)
+            and move.promotion is None
+            and not board.gives_check(move)
+        )
+
+    def _record_quiet_cutoff(self, board: Board, move: Move, depth: int, ply: int):
+        if not self._is_quiet_move(board, move):
+            return
+
+        killers = self.killer_moves.setdefault(ply, [])
+        if move in killers:
+            killers.remove(move)
+        killers.insert(0, move)
+        del killers[2:]
+
+        history_key = (board.turn, move.from_square, move.to_square)
+        self.history_scores[history_key] = (
+            self.history_scores.get(history_key, 0) + depth * depth
+        )
 
     def capture_score(self, board: Board, move: Move):
         captured_piece = board.piece_at(move.to_square)
@@ -177,7 +212,7 @@ class MinimaxAgent(Agent):
             return self.quiescence(board, alpha, beta, ply)
 
         # Use sorted order
-        ordered_moves = self.order_moves(board)
+        ordered_moves = self.order_moves(board, ply)
 
         # Player is maximizing player
         if maximizing_player:
@@ -196,7 +231,7 @@ class MinimaxAgent(Agent):
                 # Evaluate if alpha is the highest value
                 alpha = max(alpha, best_value)
                 if alpha >= beta:
-                    # TODO: Store quiet moves for killer/history move ordering
+                    self._record_quiet_cutoff(board, move, depth, ply)
                     break # Prune: no value in searching any further
             return best_value
 
@@ -217,6 +252,7 @@ class MinimaxAgent(Agent):
                 # Evaluate if beta is the lowest value
                 beta = min(beta, worst_value)
                 if beta <= alpha:
+                    self._record_quiet_cutoff(board, move, depth, ply)
                     break  # Prune: no value in searching any further
             return worst_value
 
@@ -337,6 +373,8 @@ class MinimaxAgent(Agent):
 
         self.nodes = 0 # Reset at the start of every move
         self.iteration_results.clear() # Reset at the start of every move
+        self.killer_moves.clear()
+        self.history_scores.clear()
 
         search_board = board.copy(stack=True)
         maximizing_player = True if board.turn == chess.WHITE else False
