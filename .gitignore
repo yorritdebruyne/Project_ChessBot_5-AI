@@ -210,3 +210,5 @@ data/*.jsonl
 checkpoints/
 # shards and shards_test
 data/shards*/
+# training logs (output of Tee-Object, the numbers are in results.md)
+results/*.log

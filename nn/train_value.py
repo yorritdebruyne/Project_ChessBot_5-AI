@@ -28,7 +28,7 @@ weights_path = "nn/value_weights.npz"
 batch_size_train = 512
 batch_size_test = 4096
 
-epochs = 5
+epochs = 30
 
 learning_rate = 0.001
 weight_decay = 0  # model selection: compare 0 vs 1e-4
