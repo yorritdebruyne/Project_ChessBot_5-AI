@@ -6,8 +6,7 @@ if __name__ == "__main__":
     # create your utility
     utility = CombinedUtility()
     # create your agent
-    # TODO: Remove fixed depth once iterative deepening is implemented, the time limit decides the depth
-    agent = MinimaxAgent(utility, 15.0, depth=5)
+    agent = MinimaxAgent(utility, 15.0)
     # create the engine
     engine = UCIEngine(agent)
 

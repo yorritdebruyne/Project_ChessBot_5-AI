@@ -33,7 +33,12 @@ class MinimaxAgent(Agent):
 
     author = "Group5"
 
-    def __init__(self, utility : Utility, time_limit_move : float, depth):
+    def __init__(
+        self,
+        utility: Utility,
+        time_limit_move: float,
+        depth: int | None = None,
+    ):
         super().__init__(utility, time_limit_move)
         # Save in class
         self.depth = depth
@@ -388,7 +393,7 @@ class MinimaxAgent(Agent):
 
         search_board = board.copy(stack=True)
         maximizing_player = True if board.turn == chess.WHITE else False
-        max_depth = constraints.get('depth', self.depth) # depth from the GUI, otherwise our default
+        depth_limit = constraints.get('depth', self.depth)
 
         ordered_moves = self.order_moves(search_board)
         if not ordered_moves:
@@ -396,7 +401,8 @@ class MinimaxAgent(Agent):
 
         last_best_move = ordered_moves[0]
 
-        for depth in range(1, max_depth + 1):
+        depth = 1
+        while depth_limit is None or depth <= depth_limit:
             iteration_moves = ordered_moves.copy()
             if last_best_move in iteration_moves:
                 iteration_moves.remove(last_best_move)
@@ -457,5 +463,6 @@ class MinimaxAgent(Agent):
                 f"nodes {self.nodes} time {elapsed_ms} pv {last_best_move.uci()}",
                 flush=True,
             )
+            depth += 1
         return last_best_move
         
