@@ -347,8 +347,17 @@ class MinimaxAgent(Agent):
     # or the configured fallback time limit.
     # Each completed iteration stores its depth, score, node count and principal move.
     # The search checks its deadline at the root and every 1024 nodes.
-    # TODO: Add UCI time reporting and mate scores ("score mate n").
     # TODO: Later: opening book (chess.polyglot) and endgame tablebases (chess.syzygy)
+    def _uci_score(self, score: float) -> str:
+        # Checkmate scores are encoded as MATE_SCORE minus the ply distance.
+        if abs(score) >= self.MATE_SCORE - 1000:
+            mate_plies = int(self.MATE_SCORE - abs(score))
+            mate_moves = max(1, (mate_plies + 1) // 2)
+            sign = 1 if score > 0 else -1
+            return f"score mate {sign * mate_moves}"
+
+        return f"score cp {int(score * 100)}"
+
     def calculate_move(self, board: Board, constraints: dict[str, int] = {}) -> Move | None:
         if 'movetime' in constraints:
             search_time = constraints['movetime'] / 1000
@@ -369,7 +378,8 @@ class MinimaxAgent(Agent):
                 search_time = self.time_limit_move
 
         search_time = max(0.05, search_time)
-        self.search_deadline = time.perf_counter() + search_time
+        search_started = time.perf_counter()
+        self.search_deadline = search_started + search_time
 
         self.nodes = 0 # Reset at the start of every move
         self.iteration_results.clear() # Reset at the start of every move
@@ -441,9 +451,11 @@ class MinimaxAgent(Agent):
             self.iteration_results.append((depth, iteration_best_move, iteration_best_value, iteration_nodes))
             
             score = iteration_best_value if maximizing_player else -iteration_best_value
+            elapsed_ms = int((time.perf_counter() - search_started) * 1000)
             print(
-            f"info depth {depth} score cp {int(score * 100)} "
-            f"nodes {iteration_nodes} pv {last_best_move.uci()}",
+                f"info depth {depth} {self._uci_score(score)} "
+                f"nodes {self.nodes} time {elapsed_ms} pv {last_best_move.uci()}",
+                flush=True,
             )
         return last_best_move
         
