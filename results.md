@@ -31,7 +31,9 @@ The report graphs and tables are made from this file.
 | Date | Commit | Utility | bench | tactics | match |
 |---|---|---|---|---|---|
 | 04/12 | 28ee05a | CombinedUtility (reference before Phase 3c) | depth 3: 86 175 nodes / 13.06 s, 6 598 nodes/s | - | - |
-| 04/12 | nn-utility (uncommitted, on 28ee05a) | NNUtility check (scripts/check_nn_utility.py, 2 000 positions from random games) | numpy vs torch: max logit difference 1.91e-06; symmetry 0/2 000 asymmetric; start position +0.18 pawns; board_value alone 31 407 evals/s (31.8 us) | - | - |
+| 04/12 | 8d90c67 | NNUtility check (scripts/check_nn_utility.py, 2 000 positions from random games) | numpy vs torch: max logit difference 1.91e-06; symmetry 0/2 000 asymmetric; start position +0.18 pawns; board_value alone 31 407 evals/s (31.8 us) | - | - |
+| 04/12 | 8d90c67 | NNUtility | depth 3: 117 297 nodes / 9.64 s, 12 172 nodes/s (vs Combined 86 175 / 13.06 s, 6 598 nodes/s: 1.84x faster per node, +36% nodes, -26% time) | WAC 1-50, 5 s, depth 3: 32/50 (64%) in 25 s | vs CombinedUtility (same search, depth 3, max 5 s/move, 20 games, colours alternated): +10 =9 -1, score 72%, Elo diff +168 (NN as white +5 =4 -1, as black +5 =5 -0); results/match_20261204_1154.pgn |
+| 04/12 | 8d90c67 | CombinedUtility (same commit, fair comparison) | see 28ee05a row | WAC 1-50, 5 s, depth 3: 32/50 (64%) in 54 s; 28 solved by both, only NN: 017, 019, 026, 033; only Combined: 006, 030, 042, 043 | see NNUtility row |
 
 ## Value network
 
