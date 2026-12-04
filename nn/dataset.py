@@ -32,7 +32,7 @@ def cp_to_label(cp: np.ndarray, label: str) -> np.ndarray:
     # and the 0.5 threshold for the accuracy stay the same for both labels
     cp = cp.astype(np.float32)
     if label == "sigmoid":
-        # Default (D2): a win probability (L9); only mates (+-MATE_CP, ~18% of the Lichess positions) become 0 or 1
+        # Default (D2): a win probability (L9); only mates (+-MATE_CP, 11.7% of our Lichess sample) become 0 or 1
         return 1 / (1 + np.exp(-cp / CP_SCALE))
     if label == "linear":
         # Comparison for the report: clipped to [-CLIP, CLIP], then [-1, 1] -> [0, 1]

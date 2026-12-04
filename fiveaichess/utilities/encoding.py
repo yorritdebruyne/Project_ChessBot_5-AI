@@ -20,9 +20,10 @@ Shared by the training code (nn/) and the engine (nn_utility.py), so the network
 always gets the same input while training and while playing.
 """
 
-# Labels: centipawns from the side to move, clipped to [-CLIP, CLIP] and divided by CLIP -> [-1, 1]
+# The label itself is made in nn/dataset.py: default sigmoid(cp / 400), the network outputs its logit
+# CLIP is only used for the "linear" label (comparison for the report): cp clipped to [-CLIP, CLIP], then scaled to [0, 1]
 CLIP = 1000
-# Mate gets a score far above the clip, so it always becomes -1 or 1
+# Mate gets a score far above the clip and far above 400, so it becomes 0 or 1 with both labels
 MATE_CP = 10000
 
 NUM_PLANES = 12
