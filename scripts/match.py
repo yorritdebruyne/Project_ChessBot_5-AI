@@ -11,6 +11,7 @@ import chess.pgn
 
 from fiveaichess.agents.minimax_agent import MinimaxAgent
 from fiveaichess.utilities.combined_utility import CombinedUtility
+from fiveaichess.utilities.nn_utility import NNUtility
 
 
 """
@@ -22,7 +23,8 @@ A player is one of our agents or a UCI engine (e.g. Stockfish).
 Every opening is played twice, once with each color, so the match is fair.
 All games are saved in a PGN file in the results folder.
 
-Usage: python scripts/match.py --games 20 --sf-skill 0
+Usage: python -m scripts.match --games 20 --sf-skill 0 --utility nn
+       python -m scripts.match --games 20 --utility nn --vs-utility combined   (NN vs handcrafted, same search)
        python scripts/match.py --games 20 --sf-elo 1400
 Stockfish is found via the environment variable UCI_ENGINE_PATH.
 """
@@ -80,10 +82,22 @@ class UCIPlayer:
         self.engine.quit()
 
 
+# Utilities that can be measured with --utility (same search, only the evaluation changes)
+UTILITIES = {
+    'combined': CombinedUtility,
+    'nn': NNUtility,
+}
+
+
 def create_players(args):
-    # TODO: Change player A / player B to compare other versions (e.g. old agent vs new agent)
-    player_a = AgentPlayer(f"MinimaxAgent d{args.depth}",
-                           MinimaxAgent(CombinedUtility(), args.agent_time, depth=args.depth))
+    player_a = AgentPlayer(f"MinimaxAgent {args.utility} d{args.depth}",
+                           MinimaxAgent(UTILITIES[args.utility](), args.agent_time, depth=args.depth))
+
+    # Our agent against our agent with another utility: same search, only the evaluation differs
+    if args.vs_utility:
+        player_b = AgentPlayer(f"MinimaxAgent {args.vs_utility} d{args.depth}",
+                               MinimaxAgent(UTILITIES[args.vs_utility](), args.agent_time, depth=args.depth))
+        return player_a, player_b
 
     uci_engine_path = os.getenv('UCI_ENGINE_PATH')
     if not uci_engine_path:
@@ -193,6 +207,8 @@ if __name__ == '__main__':
     parser.add_argument('--sf-elo', type=int, default=None, help='Stockfish UCI_Elo (overrules skill level)')
     parser.add_argument('--sf-time', type=float, default=0.1, help='seconds per move for Stockfish')
     parser.add_argument('--max-plies', type=int, default=300)
+    parser.add_argument('--utility', choices=UTILITIES, default='combined', help='utility of our agent')
+    parser.add_argument('--vs-utility', choices=UTILITIES, default=None, help='play against our agent with this utility instead of Stockfish')
     args = parser.parse_args()
 
     play_match(args)

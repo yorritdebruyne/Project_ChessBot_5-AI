@@ -4,7 +4,7 @@ from fiveaichess.engines.uci_engine import UCIEngine
 
 if __name__ == "__main__":
     # create your utility
-    utility = CombinedUtility()
+    utility = NNUtility() # Was CombinedUtility()
     # create your agent
     # TODO: Remove fixed depth once iterative deepening is implemented, the time limit decides the depth
     agent = MinimaxAgent(utility, 15.0, depth=5)

@@ -17,6 +17,7 @@ The report graphs and tables are made from this file.
 |---|---|---|---|---|---|
 | 20/11 | abe95f7 | One alpha-beta copy at the root + node counter | 22 046 nodes / 2.62 s, same moves as baseline | - | - |
 | 27/11 | 75d8495 | Maarten: quiescence, terminal states, time management, move ordering | 72 811 nodes / 9.82 s (incl. quiescence nodes, not comparable to 22 046) | 32/50 (+5) | - |
+| 04/12 | 28ee05a (merge of 1ffaee4 into value-net) | Maarten: iterative deepening (depth 1, 2, 3, best move of the previous iteration searched first) | 86 175 nodes / 13.06 s, 6 598 nodes/s (nodes of all iterations together, +18% vs 72 811) | - | - |
 
 ## Data (value and policy network)
 
@@ -29,6 +30,8 @@ The report graphs and tables are made from this file.
 
 | Date | Commit | Utility | bench | tactics | match |
 |---|---|---|---|---|---|
+| 04/12 | 28ee05a | CombinedUtility (reference before Phase 3c) | depth 3: 86 175 nodes / 13.06 s, 6 598 nodes/s | - | - |
+| 04/12 | nn-utility (uncommitted, on 28ee05a) | NNUtility check (scripts/check_nn_utility.py, 2 000 positions from random games) | numpy vs torch: max logit difference 1.91e-06; symmetry 0/2 000 asymmetric; start position +0.18 pawns; board_value alone 31 407 evals/s (31.8 us) | - | - |
 
 ## Value network
 

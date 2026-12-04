@@ -30,3 +30,19 @@ The numbers are in results.md.
 - Train and validation loss stay close (0.6013 vs 0.6031 after 5 epochs): no overfitting with 2.87M positions and ~100k weights, unlike the Kasparov test (1 700 games).
 - 30 epochs instead of 5 (28/11): the validation loss is lowest at epoch 11 (0.6025) and then slowly rises while the training loss keeps falling: the network starts to memorise the training positions (overfitting, L4). Early stopping via the "leader" checkpoint (lowest validation loss, same as in Lab 2) keeps epoch 11. The test loss is the same as after 5 epochs (0.6037 vs 0.6035), so more epochs don't help: this small network (128-32) has learned what it can from this data. Next step is model selection (bigger hidden layers, weight decay) instead of training longer.
 - The model is chosen on the validation loss, not on the test loss: the test set is only used once at the end, otherwise the test number would be optimistic too.
+
+## Search - iterative deepening (04/12)
+
+- Iterative deepening (Maarten, L2/L8) searches depth 1 and 2 again before depth 3, so bench needs 18% more nodes than without it (86 175 vs 72 811). That's the price for always having the best move of the last finished depth when the time runs out, and the best move of the previous iteration is searched first, which makes alpha-beta prune more. The stored iterations (depth, move, score, nodes) are the input for the think controller (Phase 5).
+- This bench (CombinedUtility, 6 598 nodes/s) is the reference for the value network in Phase 3c: same search, only the utility changes.
+
+## Phase 3c - Value network in the engine (04/12)
+
+- NNUtility is a new Utility next to CombinedUtility: the agent only calls board_value(board), so the network replaces the whole handcrafted sum without changing the search. That makes the comparison fair (same search, only the evaluation changes) and gives the ablation later.
+- Inference in numpy instead of torch: torch has a fixed overhead per call, and the search evaluates one position at a time at every leaf.
+- First layer = sum of the rows of w1 for the active features (at most 32, one per piece) instead of a 768 x 128 matrix product: same result, ~24x less work. This is the idea behind NNUE (Stockfish, state of the art); the next step would be updating this sum on push/pop instead of recomputing it.
+- active_features reuses pack() + unpack() from training (np.flatnonzero on the 768 features): the engine sees exactly the same input as the training, so there is no second place for an encoding mistake. Faster than a Python loop over the bitboards (13 vs 18 us per position).
+- Output scale: the label was sigmoid(cp / 400), so the logit is cp / 400 and 4 * logit is in pawns, the same scale as MaterialUtility and the "score cp" output of the agent. Clipped at +-30 pawns, so an evaluation can never come near the mate score of the search (100 000); mates were +-10 000 cp in the data, so the network can give very large values.
+- The network scores for the side to move, board_value flips the sign when black is to move (minimax: white = MAX).
+- Check against the torch network: max logit difference 1.9e-06 over 2 000 positions (float rounding), so the numpy forward pass and the encoding are correct. The symmetry test passes too, but for the network it mostly tests the sign flip: because of the side-to-move encoding a mirrored position gives exactly the same input, so it is symmetric by construction (weaker test than for the handcrafted evaluation).
+- board_value alone: ~31 000 evals/s on the laptop (32 us per position), the whole CombinedUtility search ran at ~6 600 nodes/s.

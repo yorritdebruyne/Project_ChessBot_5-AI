@@ -7,6 +7,7 @@ import chess
 
 from fiveaichess.agents.minimax_agent import MinimaxAgent
 from fiveaichess.utilities.combined_utility import CombinedUtility
+from fiveaichess.utilities.nn_utility import NNUtility
 from fiveaichess.utilities.utility import Utility
 
 
@@ -20,7 +21,7 @@ Prints the number of nodes visited, the time and the nodes per second.
 (Falls back on counting evaluations = leaf nodes for an agent without a node counter.)
 Run this after every change to see the effect of a technique on the search.
 
-Usage: python scripts/bench.py --depth 3
+Usage: python -m scripts.bench --depth 3 --utility nn
 """
 
 # Fixed set of positions: opening, middlegame, tactical and endgame positions
@@ -48,6 +49,13 @@ BENCH_POSITIONS = [
 ]
 
 
+# Utilities that can be measured with --utility (same search, only the evaluation changes)
+UTILITIES = {
+    'combined': CombinedUtility,
+    'nn': NNUtility,
+}
+
+
 """
 Wraps a utility and counts how many times board_value is called (= number of evaluated positions)
 Works for every agent, also before the agent has its own node counter
@@ -63,7 +71,7 @@ class CountingUtility(Utility):
         return self.utility.board_value(board)
 
 
-def bench(depth: int):
+def bench(depth: int, utility_name: str):
     total_nodes = 0
     total_time = 0.0
 
@@ -73,8 +81,7 @@ def bench(depth: int):
         board = chess.Board(fen)
 
         # Create a new agent for every position (so a later transposition table starts empty)
-        # TODO: Replace by the agent/utility you want to measure
-        utility = CountingUtility(CombinedUtility())
+        utility = CountingUtility(UTILITIES[utility_name]())
         agent = MinimaxAgent(utility, 1e9, depth=depth)
 
         start_time = time.time()
@@ -91,12 +98,13 @@ def bench(depth: int):
         print(f"{i + 1:>2}  {move.uci():>6}  {nodes:>9}  {elapsed:>9.2f}  {nodes / max(elapsed, 1e-9):>8.0f}")
 
     print('-' * 42)
-    print(f"depth {depth}: {total_nodes} nodes in {total_time:.2f} s ({total_nodes / max(total_time, 1e-9):.0f} nodes/s)")
+    print(f"{utility_name}, depth {depth}: {total_nodes} nodes in {total_time:.2f} s ({total_nodes / max(total_time, 1e-9):.0f} nodes/s)")
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--depth', type=int, default=3)
+    parser.add_argument('--utility', choices=UTILITIES, default='combined')
     args = parser.parse_args()
 
-    bench(args.depth)
+    bench(args.depth, args.utility)
