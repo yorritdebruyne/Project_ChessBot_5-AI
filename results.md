@@ -17,8 +17,28 @@ The report graphs and tables are made from this file.
 |---|---|---|---|---|---|
 | 20/11 | abe95f7 | One alpha-beta copy at the root + node counter | 22 046 nodes / 2.62 s, same moves as baseline | - | - |
 | 27/11 | 75d8495 | Maarten: quiescence, terminal states, time management, move ordering | 72 811 nodes / 9.82 s (incl. quiescence nodes, not comparable to 22 046) | 32/50 (+5) | - |
+| 04/12 | 28ee05a (merge of 1ffaee4 into value-net) | Maarten: iterative deepening (depth 1, 2, 3, best move of the previous iteration searched first) | 86 175 nodes / 13.06 s, 6 598 nodes/s (nodes of all iterations together, +18% vs 72 811) | - | - |
+
+## Data (value and policy network)
+
+| Date | Commit | Dataset | Settings | Result |
+|---|---|---|---|---|
+| 28/11 | 64343ac | Lichess eval database, test run | `--limit 1000000`, every 100th line | 10 000 lines read: 7 286 kept, 2 714 skipped as noisy (27%: in check or best move is a capture), 0 broken; 7 129 / 82 / 75 |
+| 28/11 | 64343ac | Lichess eval database, full run (`data/shards`) | every 100th line of the whole file, quiet positions only, split 98/1/1 via FEN hash | 2 927 057 positions: train 2 868 353 / val 29 289 / test 29 415 (97.99 / 1.00 / 1.00%); mates 11.7%; median cp 0; ~21 pieces per position; 21 min; TODO: kept / skipped noisy from the terminal output |
 
 ## Evaluation
 
 | Date | Commit | Utility | bench | tactics | match |
 |---|---|---|---|---|---|
+| 04/12 | 28ee05a | CombinedUtility (reference before Phase 3c) | depth 3: 86 175 nodes / 13.06 s, 6 598 nodes/s | - | - |
+| 04/12 | 8d90c67 | NNUtility check (scripts/check_nn_utility.py, 2 000 positions from random games) | numpy vs torch: max logit difference 1.91e-06; symmetry 0/2 000 asymmetric; start position +0.18 pawns; board_value alone 31 407 evals/s (31.8 us) | - | - |
+| 04/12 | 8d90c67 | NNUtility | depth 3: 117 297 nodes / 9.64 s, 12 172 nodes/s (vs Combined 86 175 / 13.06 s, 6 598 nodes/s: 1.84x faster per node, +36% nodes, -26% time) | WAC 1-50, 5 s, depth 3: 32/50 (64%) in 25 s | vs CombinedUtility (same search, depth 3, max 5 s/move, 20 games, colours alternated): +10 =9 -1, score 72%, Elo diff +168 (NN as white +5 =4 -1, as black +5 =5 -0); results/match_20261204_1154.pgn |
+| 04/12 | 8d90c67 | CombinedUtility (same commit, fair comparison) | see 28ee05a row | WAC 1-50, 5 s, depth 3: 32/50 (64%) in 54 s; 28 solved by both, only NN: 017, 019, 026, 033; only Combined: 006, 030, 042, 043 | see NNUtility row |
+
+## Value network
+
+| Date | Commit | Data | Label | Network | Settings | Baseline loss | Test loss | Test accuracy | Notes |
+|---|---|---|---|---|---|---|---|---|---|
+| 28/11 | b9b0373 | data/shards_test (7 129) | sigmoid(cp/400) | 768-128-32-1 | lr 0.001, batch 512, 3 epochs, wd 0 | 0.6842 | 0.6578 | 58.33% (36 clear positions, not reliable) | pipeline test only |
+| 28/11 | b9b0373 | data/shards (2 868 353) | sigmoid(cp/400) | 768-128-32-1 | lr 0.001, batch 512, 5 epochs, wd 0, CPU ~1.2 min/epoch | 0.6923 | 0.6035 | 89.54% | best epoch 5 (valid 0.6031); still improving; perfect-prediction floor 0.563 -> 69% of the reducible loss removed; plot results/value_training_process.png |
+| 28/11 | 72c8479 + epochs 30 | data/shards (2 868 353) | sigmoid(cp/400) | 768-128-32-1 | lr 0.001, batch 512, 30 epochs, wd 0, CPU ~55 s/epoch (27.5 min) | 0.6923 | 0.6037 | 90.07% | best epoch 11 (valid 0.6025), after that valid loss rises to 0.6054 while train loss keeps falling (0.5974 -> 0.5939): mild overfitting; leader = epoch 11 exported; same test loss as 5 epochs (0.6035) -> more epochs don't help; 68.5% of the reducible loss removed; log results/train_30ep.log |

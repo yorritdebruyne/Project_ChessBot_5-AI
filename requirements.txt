@@ -1,1 +1,9 @@
 python-chess
+
+zstandard
+
+numpy
+
+torch
+
+matplotlib

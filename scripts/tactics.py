@@ -8,6 +8,7 @@ import chess
 
 from fiveaichess.agents.minimax_agent import MinimaxAgent
 from fiveaichess.utilities.combined_utility import CombinedUtility
+from fiveaichess.utilities.nn_utility import NNUtility
 
 
 """
@@ -19,13 +20,20 @@ Every line of the EPD file contains a position and the best move(s) (bm),
 or a move that must be avoided (am).
 Default suite: Win At Chess (WAC), 300 tactical positions.
 
-Usage: python scripts/tactics.py --time 5 --limit 50
+Usage: python -m scripts.tactics --time 5 --limit 50 --utility nn
 """
 
 DEFAULT_EPD = os.path.join(os.path.dirname(__file__), '../data/wac.epd')
 
 
-def run_tactics(epd_path: str, time_limit: float, depth: int, limit: int):
+# Utilities that can be measured with --utility (same search, only the evaluation changes)
+UTILITIES = {
+    'combined': CombinedUtility,
+    'nn': NNUtility,
+}
+
+
+def run_tactics(epd_path: str, time_limit: float, depth: int, limit: int, utility_name: str):
     solved = 0
     tested = 0
     failed_ids = []
@@ -34,12 +42,14 @@ def run_tactics(epd_path: str, time_limit: float, depth: int, limit: int):
     with open(epd_path) as epd_file:
         lines = [line.strip() for line in epd_file if line.strip()]
 
+    # Load the utility once (the network weights don't have to be read for every position)
+    utility = UTILITIES[utility_name]()
+
     for line in lines[:limit]:
         board, ops = chess.Board.from_epd(line)
         position_id = ops.get('id', f"position {tested + 1}")
 
-        # TODO: Replace by the agent/utility you want to measure
-        agent = MinimaxAgent(CombinedUtility(), time_limit, depth=depth)
+        agent = MinimaxAgent(utility, time_limit, depth=depth)
 
         # Hide the "info ..." lines of the agent
         with contextlib.redirect_stdout(io.StringIO()):
@@ -62,7 +72,7 @@ def run_tactics(epd_path: str, time_limit: float, depth: int, limit: int):
         print(f"{position_id:>10}  {'OK  ' if correct else 'FAIL'}  played {board.san(move):>7}  expected {expected}")
 
     print('-' * 50)
-    print(f"Solved {solved}/{tested} ({100 * solved / max(tested, 1):.0f}%) in {time.time() - start_total:.0f} s")
+    print(f"{utility_name}: solved {solved}/{tested} ({100 * solved / max(tested, 1):.0f}%) in {time.time() - start_total:.0f} s")
 
 
 if __name__ == '__main__':
@@ -71,6 +81,7 @@ if __name__ == '__main__':
     parser.add_argument('--time', type=float, default=5.0, help='seconds per position')
     parser.add_argument('--depth', type=int, default=3, help='maximum depth (until iterative deepening exists)')
     parser.add_argument('--limit', type=int, default=50, help='number of positions to test')
+    parser.add_argument('--utility', choices=UTILITIES, default='combined')
     args = parser.parse_args()
 
-    run_tactics(args.epd, args.time, args.depth, args.limit)
+    run_tactics(args.epd, args.time, args.depth, args.limit, args.utility)

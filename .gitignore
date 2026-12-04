@@ -203,5 +203,12 @@ aichess.bat
 results/*.pgn
 Instructions_Project.*
 
-# datasets
-/data/
+# datasets: large files stay local
+data/*.npz
+data/*.zst
+data/*.jsonl
+checkpoints/
+# shards and shards_test
+data/shards*/
+# training logs (output of Tee-Object, the numbers are in results.md)
+results/*.log
