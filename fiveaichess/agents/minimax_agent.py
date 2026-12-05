@@ -38,10 +38,20 @@ class MinimaxAgent(Agent):
         utility: Utility,
         time_limit_move: float,
         depth: int | None = None,
+        policy=None,
+        policy_min_depth: int = 2,
     ):
         super().__init__(utility, time_limit_move)
         # Save in class
         self.depth = depth
+        # Phase 4: policy network (NNPolicy) that orders the quiet moves instead of the history heuristic
+        # None = the handcrafted order (checks first, then killers + history), so the effect can be measured (ablation)
+        self.policy = policy
+        # Only at nodes with at least this remaining depth: near the leaves the network costs more time than it saves
+        self.policy_min_depth = policy_min_depth
+        # Measurement of the move ordering (L8): how many cut-offs, and how many on the first move tried
+        self.cutoffs = 0
+        self.first_move_cutoffs = 0
         self.piece_values= {
                 chess.PAWN: 100,
                 chess.KNIGHT: 320,
@@ -58,17 +68,23 @@ class MinimaxAgent(Agent):
         self.history_scores: dict[tuple[chess.Color, int, int], int] = {}
 
     # Sort moves in order to make alpha-beta pruning faster
-    def order_moves(self, board: Board, ply: int = 0):
+    def order_moves(self, board: Board, ply: int = 0, depth: int | None = None):
         captures = []
         promotions = []
         checks = []
         others = []
+
+        # depth None = the root (called from calculate_move): always use the policy there
+        use_policy = self.policy is not None and (depth is None or depth >= self.policy_min_depth)
 
         for move in board.legal_moves:
             if board.is_capture(move):
                 captures.append(move)
             elif move.promotion:
                 promotions.append(move)
+            elif use_policy:
+                # The network also scores checking moves, so no separate checks group (and no push/pop per move)
+                others.append(move)
             else:
                 board.push(move)
                 if board.is_check():
@@ -81,6 +97,19 @@ class MinimaxAgent(Agent):
         promotions.sort(key=lambda move: self.piece_values[move.promotion], reverse=True)
 
         killers = self.killer_moves.get(ply, [])
+
+        if use_policy and others:
+            # Killers first (refutations found in THIS search, the network can't know them), then the policy score
+            policy_scores = dict(zip(others, self.policy.move_scores(board, others)))
+            others.sort(
+                key=lambda move: (
+                    len(killers) - killers.index(move) if move in killers else 0,
+                    policy_scores[move],
+                ),
+                reverse=True,
+            )
+            return captures + promotions + others
+
         others.sort(
             key=lambda move: (
                 len(killers) - killers.index(move) if move in killers else 0,
@@ -115,6 +144,12 @@ class MinimaxAgent(Agent):
         self.history_scores[history_key] = (
             self.history_scores.get(history_key, 0) + depth * depth
         )
+
+    def _count_cutoff(self, index: int):
+        # index = place of the cut-off move in the ordered list; with a perfect order every cut-off is on move 0 (L8)
+        self.cutoffs += 1
+        if index == 0:
+            self.first_move_cutoffs += 1
 
     def capture_score(self, board: Board, move: Move):
         captured_piece = board.piece_at(move.to_square)
@@ -217,12 +252,12 @@ class MinimaxAgent(Agent):
             return self.quiescence(board, alpha, beta, ply)
 
         # Use sorted order
-        ordered_moves = self.order_moves(board, ply)
+        ordered_moves = self.order_moves(board, ply, depth)
 
         # Player is maximizing player
         if maximizing_player:
             best_value = - float('inf')
-            for move in ordered_moves:
+            for index, move in enumerate(ordered_moves):
                 # Play move
                 board.push(move)
                 # Calculate new value
@@ -237,13 +272,14 @@ class MinimaxAgent(Agent):
                 alpha = max(alpha, best_value)
                 if alpha >= beta:
                     self._record_quiet_cutoff(board, move, depth, ply)
+                    self._count_cutoff(index)
                     break # Prune: no value in searching any further
             return best_value
 
         # Player is minimizing player
         else:
             worst_value = float('inf')
-            for move in ordered_moves:
+            for index, move in enumerate(ordered_moves):
                 # Play move
                 board.push(move)
                 # Evaluate recursively
@@ -258,6 +294,7 @@ class MinimaxAgent(Agent):
                 beta = min(beta, worst_value)
                 if beta <= alpha:
                     self._record_quiet_cutoff(board, move, depth, ply)
+                    self._count_cutoff(index)
                     break  # Prune: no value in searching any further
             return worst_value
 
@@ -387,6 +424,8 @@ class MinimaxAgent(Agent):
         self.search_deadline = search_started + search_time
 
         self.nodes = 0 # Reset at the start of every move
+        self.cutoffs = 0
+        self.first_move_cutoffs = 0
         self.iteration_results.clear() # Reset at the start of every move
         self.killer_moves.clear()
         self.history_scores.clear()

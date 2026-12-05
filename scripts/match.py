@@ -12,6 +12,7 @@ import chess.pgn
 from fiveaichess.agents.minimax_agent import MinimaxAgent
 from fiveaichess.utilities.combined_utility import CombinedUtility
 from fiveaichess.utilities.nn_utility import NNUtility
+from fiveaichess.utilities.nn_policy import NNPolicy
 
 
 """
@@ -28,6 +29,8 @@ Usage: python -m scripts.match --games 20 --sf-skill 0 --utility nn
        python -m scripts.match --games 20 --utility nn --weights nn/value_weights_h256-64_wd0_sigmoid.npz --vs-utility nn
                                                                               (new network vs v1, same search)
        python scripts/match.py --games 20 --sf-elo 1400
+       python -m scripts.match --games 20 --depth 20 --agent-time 1 --utility nn --policy nn/policy_weights.npz --vs-utility nn
+                                                                              (with vs without policy network, same evaluation)
 Stockfish is found via the environment variable UCI_ENGINE_PATH.
 """
 
@@ -110,21 +113,26 @@ def create_utility(name: str, weights):
     return UTILITIES[name]()
 
 
-def player_name(name: str, weights, depth: int) -> str:
+def player_name(name: str, weights, depth: int, policy=None) -> str:
     # The weights file name goes into the PGN, so we know later which network played
     if name == 'nn' and weights:
         name += ' ' + os.path.splitext(os.path.basename(weights))[0]
+    # Same for the policy network (Phase 4)
+    if policy:
+        name += ' + ' + os.path.splitext(os.path.basename(policy))[0]
     return f"MinimaxAgent {name} d{depth}"
 
 
 def create_players(args):
-    player_a = AgentPlayer(player_name(args.utility, args.weights, args.depth),
-                           MinimaxAgent(create_utility(args.utility, args.weights), args.agent_time, depth=args.depth))
+    player_a = AgentPlayer(player_name(args.utility, args.weights, args.depth, args.policy),
+                           MinimaxAgent(create_utility(args.utility, args.weights), args.agent_time, depth=args.depth,
+                                        policy=NNPolicy(args.policy) if args.policy else None))
 
-    # Our agent against our agent with another utility (or another network): same search, only the evaluation differs
+    # Our agent against our agent with another utility (or another network, or with/without policy)
     if args.vs_utility:
-        player_b = AgentPlayer(player_name(args.vs_utility, args.vs_weights, args.depth),
-                               MinimaxAgent(create_utility(args.vs_utility, args.vs_weights), args.agent_time, depth=args.depth))
+        player_b = AgentPlayer(player_name(args.vs_utility, args.vs_weights, args.depth, args.vs_policy),
+                               MinimaxAgent(create_utility(args.vs_utility, args.vs_weights), args.agent_time, depth=args.depth,
+                                            policy=NNPolicy(args.vs_policy) if args.vs_policy else None))
         return player_a, player_b
 
     uci_engine_path = os.getenv('UCI_ENGINE_PATH')
@@ -240,6 +248,8 @@ if __name__ == '__main__':
     parser.add_argument('--vs-utility', choices=UTILITIES, default=None, help='play against our agent with this utility instead of Stockfish')
     parser.add_argument('--weights', default=None, help='weights file for --utility nn (default nn/value_weights.npz = v1)')
     parser.add_argument('--vs-weights', default=None, help='weights file for --vs-utility nn (default nn/value_weights.npz = v1)')
+    parser.add_argument('--policy', default=None, help='policy weights file for our agent (default: handcrafted move order)')
+    parser.add_argument('--vs-policy', default=None, help='policy weights file for the --vs-utility agent (default: handcrafted move order)')
     args = parser.parse_args()
 
     play_match(args)

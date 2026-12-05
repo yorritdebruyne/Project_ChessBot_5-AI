@@ -20,6 +20,8 @@ Reads the shards written by build_dataset_lichess.py (data/shards/train_*.npz, v
 - cp:   Stockfish evaluation in centipawns from the side to move (mate = +-MATE_CP)
 - move: best move (from_square * 64 + to_square), for the policy network (Phase 4)
 The label is made here from cp (D2), so linear and sigmoid can be compared without rebuilding the shards.
+target = "value" (default): label from cp; target = "policy": the best move as class index (Phase 4),
+so both networks read the same shards with the same class.
 The split is already made in build_dataset_lichess.py (fixed, via a hash of the FEN), so no random_split here.
 
 Batched unpacking (model selection): batch_loader() gives __getitem__ a whole batch of indices at once,
@@ -44,7 +46,7 @@ def cp_to_label(cp: np.ndarray, label: str) -> np.ndarray:
 
 
 class PositionsDataset(Dataset):
-    def __init__(self, shards_dir: str, split: str, label: str = "sigmoid"):
+    def __init__(self, shards_dir: str, split: str, label: str = "sigmoid", target: str = "value"):
         # split = "train", "val" or "test" (the shard names written by build_dataset_lichess.py)
         paths = sorted(glob.glob(os.path.join(shards_dir, split + "_*.npz")))
         if not paths:
@@ -72,9 +74,10 @@ class PositionsDataset(Dataset):
             start += size
 
         self.targets = torch.from_numpy(cp_to_label(self.cp, label)).float()
+        self.target = target
 
     def __len__(self):
-        return len(self.targets)
+        return len(self.cp)
 
     def __getitem__(self, idx):
         # idx = one index, or a list of indices (a whole batch, see batch_loader)
@@ -87,6 +90,10 @@ class PositionsDataset(Dataset):
         if np.ndim(idx) == 0:
             # One position: (768,) as before, so a normal DataLoader still works
             features = features[0]
+
+        if self.target == "policy":
+            # Class index for CrossEntropyLoss (int64), converted per batch so self.moves stays uint16
+            return features, torch.from_numpy(np.asarray(self.moves[idx], dtype=np.int64))
 
         return features, self.targets[idx]
 

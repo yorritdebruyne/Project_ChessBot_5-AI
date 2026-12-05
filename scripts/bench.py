@@ -8,6 +8,7 @@ import chess
 from fiveaichess.agents.minimax_agent import MinimaxAgent
 from fiveaichess.utilities.combined_utility import CombinedUtility
 from fiveaichess.utilities.nn_utility import NNUtility
+from fiveaichess.utilities.nn_policy import NNPolicy
 from fiveaichess.utilities.utility import Utility
 
 
@@ -22,6 +23,8 @@ Prints the number of nodes visited, the time and the nodes per second.
 Run this after every change to see the effect of a technique on the search.
 
 Usage: python -m scripts.bench --depth 3 --utility nn
+       python -m scripts.bench --depth 4 --utility nn --policy nn/policy_weights.npz   (policy network orders the quiet moves)
+Also prints the % of cut-offs on the first move tried (L8: a perfect order cuts off on the first move every time).
 """
 
 # Fixed set of positions: opening, middlegame, tactical and endgame positions
@@ -71,9 +74,14 @@ class CountingUtility(Utility):
         return self.utility.board_value(board)
 
 
-def bench(depth: int, utility_name: str):
+def bench(depth: int, utility_name: str, policy_path: str | None):
     total_nodes = 0
     total_time = 0.0
+    total_cutoffs = 0
+    total_first_move_cutoffs = 0
+
+    # Load the policy once (None = handcrafted move order)
+    policy = NNPolicy(policy_path) if policy_path else None
 
     print(f"{'#':>2}  {'move':>6}  {'nodes':>9}  {'time (s)':>9}  {'nodes/s':>8}")
 
@@ -82,7 +90,7 @@ def bench(depth: int, utility_name: str):
 
         # Create a new agent for every position (so a later transposition table starts empty)
         utility = CountingUtility(UTILITIES[utility_name]())
-        agent = MinimaxAgent(utility, 1e9, depth=depth)
+        agent = MinimaxAgent(utility, 1e9, depth=depth, policy=policy)
 
         start_time = time.time()
         # Hide the "info ..." lines of the agent
@@ -94,17 +102,22 @@ def bench(depth: int, utility_name: str):
         nodes = getattr(agent, 'nodes', None) or utility.count
         total_nodes += nodes
         total_time += elapsed
+        total_cutoffs += getattr(agent, 'cutoffs', 0)
+        total_first_move_cutoffs += getattr(agent, 'first_move_cutoffs', 0)
 
         print(f"{i + 1:>2}  {move.uci():>6}  {nodes:>9}  {elapsed:>9.2f}  {nodes / max(elapsed, 1e-9):>8.0f}")
 
     print('-' * 42)
-    print(f"{utility_name}, depth {depth}: {total_nodes} nodes in {total_time:.2f} s ({total_nodes / max(total_time, 1e-9):.0f} nodes/s)")
+    order = f"policy {policy_path}" if policy_path else "handcrafted order"
+    print(f"{utility_name}, {order}, depth {depth}: {total_nodes} nodes in {total_time:.2f} s ({total_nodes / max(total_time, 1e-9):.0f} nodes/s)")
+    print(f"cut-offs: {total_cutoffs}, on the first move: {total_first_move_cutoffs} ({100 * total_first_move_cutoffs / max(total_cutoffs, 1):.1f}%)")
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--depth', type=int, default=3)
     parser.add_argument('--utility', choices=UTILITIES, default='combined')
+    parser.add_argument('--policy', default=None, help='policy weights file (e.g. nn/policy_weights.npz); default: handcrafted move order')
     args = parser.parse_args()
 
-    bench(args.depth, args.utility)
+    bench(args.depth, args.utility, args.policy)
