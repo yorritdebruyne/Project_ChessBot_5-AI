@@ -42,6 +42,10 @@ class NNPolicy:
         return from_squares, to_squares
 
     def move_scores(self, board: Board, moves: list[Move]) -> np.ndarray:
+        # No moves -> no scores (np.array([]) would be a float array and can't be used as an index)
+        if not moves:
+            return np.zeros(0)
+
         # Hidden layer: same as layer 1 of NNUtility, sum of the rows of the ~32 active features
         indices = np.flatnonzero(unpack(pack(board)))
         h = np.maximum(self.w1[indices].sum(axis=0) + self.b1, 0)

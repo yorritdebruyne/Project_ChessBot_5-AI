@@ -20,14 +20,15 @@ Compares ways to use the policy network in the move order, by the number of node
 Node counts are deterministic (same on every computer, unlike time), so they show the effect of the move order alone.
 Every variant keeps captures (MVV-LVA) and promotions first; they differ in how the quiet moves are ordered:
 - handcrafted:         checks first, then (killer, history)                       = MinimaxAgent(policy=None)
-- replace:             checks merged with the quiet moves, then (killer, policy)  = MinimaxAgent(policy=...) now
+- replace:             checks merged with the quiet moves, then (killer, policy)  (first version, 05/12)
 - replace_keepchecks:  checks first, then (killer, policy)                        (the policy replaces only history)
 - tiebreak:            checks first (sorted by policy), then (killer, history, policy): the policy only decides
                        between moves that killers and history rate the same (history is 0 for most moves)
+                                                                                  = MinimaxAgent(policy=...) since 06/12
 - root:                tiebreak at the root only, handcrafted everywhere else
 The policy is used at nodes with remaining depth >= 2 and at the root, like MinimaxAgent.
 
-Check before measuring: handcrafted and replace must give exactly the node counts of the real MinimaxAgent
+Check before measuring: handcrafted and tiebreak must give exactly the node counts of the real MinimaxAgent
 (without/with policy) on the first positions; if order_moves in the engine changes, this script stops.
 
 Positions: data/ordering_positions.txt (115 positions from our own games, default) or the 10 bench positions.
@@ -133,8 +134,8 @@ def main(args):
     for fen in positions[:3]:
         assert search_nodes(OrderingAgent(utility, policy, 'handcrafted'), fen, 3) == search_nodes(MinimaxAgent(utility, 1e9), fen, 3), \
             "handcrafted variant differs from MinimaxAgent(policy=None): order_moves in the engine changed"
-        assert search_nodes(OrderingAgent(utility, policy, 'replace'), fen, 3) == search_nodes(MinimaxAgent(utility, 1e9, policy=policy), fen, 3), \
-            "replace variant differs from MinimaxAgent(policy=...): order_moves in the engine changed"
+        assert search_nodes(OrderingAgent(utility, policy, 'tiebreak'), fen, 3) == search_nodes(MinimaxAgent(utility, 1e9, policy=policy), fen, 3), \
+            "tiebreak variant differs from MinimaxAgent(policy=...): order_moves in the engine changed"
     print(f"check OK: variants match MinimaxAgent; depth {args.depth}, {len(positions)} positions")
     print()
 

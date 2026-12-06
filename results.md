@@ -109,3 +109,10 @@ Same test positions for all networks (scripts/eval_value.py, AI-assisted; same l
 | 06/12 | policy-net branch | Head-to-head: 256-64 on 29M vs 128-32 on 29M, part 1 | 1 s per move, depth cap 20, 20 games, openings 0-9 | 256-64: +1 =16 -3, 45%, -35 (95% about -108 to +35); results/match_20261206_0854.pgn, results/match_256_vs_128_shards10.log |
 | 06/12 | policy-net branch | Head-to-head, part 2 | same, openings 10-19 (--first-opening 10) | 256-64: +6 =11 -3, 57.5%, +53 (95% about -53 to +168); results/match_20261206_0934.pgn, results/match_256_vs_128_shards10_part2.log |
 | 06/12 | policy-net branch | Head-to-head, both parts | 40 games, 20 openings, both colours | **256-64: +7 =27 -6, 51.25%, about +9 Elo (95% about -55 to +73): equal strength**; 256-64 as white +4 =12 -4, as black +3 =15 -2 -> by the rule set beforehand (128-32 only if 256-64 scores 40% or less) 256-64 on 29M becomes v3 |
+
+## Policy network (Phase 4) - final, with value network v3
+
+| Date | Commit | Test | Settings | Result |
+|---|---|---|---|---|
+| 06/12 | policy-net (after merge 4386ad7, Phase 4 changes not yet committed) | compare_orderings depth 4, handcrafted vs tiebreak (= MinimaxAgent(policy=NNPolicy()) since 06/12), run by Yorrit | v3 (nn/value_weights.npz), policy full head (nn/policy_weights.npz), data/ordering_positions.txt (115 game positions) | handcrafted 3 123 017 nodes; tiebreak 3 040 890 (**-2.6%**, fewer in 75 / more in 39 positions); 335 s / 313 s |
+

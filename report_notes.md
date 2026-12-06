@@ -136,3 +136,47 @@ scripts/compare_orderings.py compares move orders by node count to a fixed depth
 - Same test set (06/12): all four networks tested on both test sets with scripts/eval_value.py. The ranking and the differences are the same on both (e.g. 256-64 on 29M: 0.5947 on the old test set, 0.5943 on the new one), so the comparison of yesterday holds; the floor (perfect prediction) is 0.563 on both, so the networks on 29M remove ~75% of the loss that can be removed at all, against ~69% before.
 - Matches vs v2 (same search, 1 s per move): 256-64 on 29M scores 63.75% over 40 games (about +98 Elo, 95% margin about +30 to +175, both halves positive, both colours positive). Unlike v2 vs v1 (margin touching 0), this is a clear gain: 10x more data was worth more Elo than the 4x bigger network (+61). 128-32 on 29M scores 62.5% over 20 games (+89): with enough data the small network is almost as strong, and it is 15% faster per evaluation. Together: in our engine the data mattered most, the size of the network much less.
 - Head-to-head 256-64 vs 128-32, both on 29M (same search, 1 s per move, 40 games): +7 =27 -6, 51.25%, about +9 Elo: equal strength. The bigger network evaluates better (test loss 0.5943 vs 0.5965) but is 15% slower, so at a fixed time it searches a bit less; at 1 s per move the two effects cancel out. This is the trade-off of L8 in one measurement: a good evaluation must be accurate and fast. Rule set before the match: 128-32 only if 256-64 scored 40% or less, otherwise 256-64 (better loss, 40 games of evidence against v2). So 256-64 on 29M becomes v3 and the value network is frozen. With a faster search (more time per move, or an incremental first layer as in NNUE) the better evaluation should count more; that is a report idea, not something we test.
+
+## SUMMARY value network: model selection 05/12-06/12 (for the report and for Maarten)
+
+**Result in one sentence:** the engine now uses v3, a 768-256-64-1 network trained on 29M positions; it beats v2 by about +100 Elo with the same search, and the biggest gain came from more data, not from a bigger network.
+
+**What we did and why (in order):**
+1. v1 (128-32, 2.9M positions) stopped learning: training and validation loss stayed close (bias, the network is too small).
+2. v2 = 4x bigger first layer (256-64), same data: slightly better loss, +61 Elo vs v1 (40 games, margin just touching 0), but it now overfitted from epoch 6 (variance: too little data for its size).
+3. Weight decay (L2) and a linear label instead of sigmoid(cp/400) did not help (weight decay only adds bias; linear label -70 Elo).
+4. More data: we had used only 1% of the Lichess file. Every 10th line instead of every 100th gives 29M positions (built in ~54 min).
+5. With 29M positions both sizes improve a lot and neither overfits anymore. 256-64 on 29M (v3) beats v2 by +98 Elo (40 games, margin +30 to +175).
+6. 128-32 on 29M is as strong as 256-64 on 29M (head-to-head 51%): better evaluation vs 15% more speed cancel out at 1 s per move. Rule set beforehand -> 256-64 = v3. The value network is now frozen.
+
+**Main table (test loss on the same 29 415 test positions; lower is better; always predicting the mean = 0.6923, perfect prediction = 0.5630):**
+
+| Network | 2.9M positions | 29M positions |
+|---|---|---|
+| 128-32 | 0.6037 (v1) | 0.5972 |
+| 256-64 | 0.6026 (v2) | **0.5947 (v3)** |
+
+**Matches (same search, 1 s per move, depth cap 20):** v2 vs v1 +61 Elo (40 games); v3 vs v2 +98 Elo (40 games); 128-32 on 29M vs v2 +89 (20 games); v3 vs 128-32 on 29M +9 (40 games, equal).
+
+**Conclusions for the report (L4 + L8):**
+- Bias-variance in practice: first too little capacity (v1), then too little data (v2), then both in balance (v3). Diagnosed from the gap between training and validation loss, predicted before each run, and confirmed.
+- Data was worth more than network size: 10x data -0.008 loss and +98 Elo; 4x bigger network -0.001 loss and +61 Elo.
+- For a search engine a better evaluation is only worth it if it stays fast (L8): at 1 s per move the bigger network's better evaluation and the smaller one's speed balance out. Most of the cost per evaluation is building the input, not the network (26 703 vs 31 407 evals/s), so an incremental first layer as in Stockfish's NNUE would be the next speed step (idea, not tested).
+- How we decided: test loss on the same test set to choose candidates, then always a match with the same search and fixed time per move; 40 games with 20 openings (both colours) and a rule set before the match.
+
+**Figures for the report:** (1) the 2x2 above as a small bar chart; (2) training curves results/value_training_h256-64_wd0_sigmoid.png (overfits from epoch 6) next to results/value_training_h256-64_wd0_sigmoid_shards_10.png (no overfitting); (3) Elo steps v1 -> v2 -> v3 with 95% margins.
+
+**Files:** nn/value_weights.npz = v3 (copy of nn/value_weights_h256-64_wd0_sigmoid_shards_10.npz); v1 = nn/value_weights_h128-32_v1.npz, v2 = nn/value_weights_h256-64_v2.npz; data in data/shards (2.9M) and data/shards_10 (29M, not in git); all numbers in results.md; scripts/eval_value.py compares networks on the same test set.
+
+## SUMMARY policy network (Phase 4, 05/12-06/12, for the report and for Maarten)
+
+- What: a network 768 -> 256 -> 4 096 (one output per from/to pair) learns Stockfish's best quiet move from the same 2.9M positions as the value network (data/shards). Trained like MNIST in Lab 2 (cross-entropy, Adam, 10 epochs, 28.5 min).
+- Model selection (L4): the plan's from + to head (64 + 64 outputs) is too restricted (bias): it can't express which piece goes where. Full head test top-1 21.7% vs 10.5% over all outputs; among the legal moves 22.1% / 46.1% (top-1 / top-3) vs 17.2% / 36.6%.
+- As a predictor it works: 3x better than our static order (7.4% / 17.9%) and random (4.8% / 13.7%).
+- In the search the effect is small, and we measured why: only ~1% of the nodes have >= 2 plies left (where it's used), 90% of the cut-offs already happen on the first move, and 92-96% of the cut-offs at those nodes come from captures and killers, which stay in front of it.
+- Five ways to use it were compared on 115 positions from our own games (node counts to a fixed depth, scripts/compare_orderings.py). Best: the network only as tie-break (checks first sorted by the network, then killers, history, network). It only adds information; it never overrides what the search learned. Replacing history and taking away "checks first" was the worst choice (the first version).
+- Final (06/12, value network v3, depth 4): -2.6% nodes, fewer nodes in 75 of 115 positions. With v2 the same test gave -7.0% (and -2.7% at depth 5): the gain shrinks with a better evaluation and with depth. Why the gain is smaller with v3 was not measured; v3 itself already needs 11% fewer nodes than v2 for the handcrafted order (3 123 017 vs 3 523 266).
+- Playing strength: a few % fewer nodes is worth a few Elo at most, below what a 40-game match can show (about +-70), so we report node counts, not Elo. The policy is on in the engine (chess_engine.py) because it is consistently (slightly) better and costs ~1% of the time.
+- Lessons for the report ("ideas that didn't work" + method): (1) a better predictor isn't automatically a better move order: the search's own information (killers, history) is better at the nodes that matter; (2) test on positions the engine really meets: the 10 bench positions (mostly tactical) pointed the wrong way; (3) change one thing at a time: the first version changed two things and hid that "checks first" mattered.
+- Better uses of the network, for later: where it decides what the search does, e.g. which moves get reduced (LMR) or as a feature for the Phase 5 agent (how spread out its move probabilities are at the root) - both still to be tested.
+

@@ -44,7 +44,7 @@ class MinimaxAgent(Agent):
         super().__init__(utility, time_limit_move)
         # Save in class
         self.depth = depth
-        # Phase 4: policy network (NNPolicy) that orders the quiet moves instead of the history heuristic
+        # Phase 4: policy network (NNPolicy) that breaks ties in the order of the quiet moves (after checks, killers, history)
         # None = the handcrafted order (checks first, then killers + history), so the effect can be measured (ablation)
         self.policy = policy
         # Only at nodes with at least this remaining depth: near the leaves the network costs more time than it saves
@@ -82,9 +82,6 @@ class MinimaxAgent(Agent):
                 captures.append(move)
             elif move.promotion:
                 promotions.append(move)
-            elif use_policy:
-                # The network also scores checking moves, so no separate checks group (and no push/pop per move)
-                others.append(move)
             else:
                 board.push(move)
                 if board.is_check():
@@ -98,17 +95,13 @@ class MinimaxAgent(Agent):
 
         killers = self.killer_moves.get(ply, [])
 
-        if use_policy and others:
-            # Killers first (refutations found in THIS search, the network can't know them), then the policy score
-            policy_scores = dict(zip(others, self.policy.move_scores(board, others)))
-            others.sort(
-                key=lambda move: (
-                    len(killers) - killers.index(move) if move in killers else 0,
-                    policy_scores[move],
-                ),
-                reverse=True,
-            )
-            return captures + promotions + others
+        # Phase 4: the policy network only breaks ties, it never overrides what this search learned (killers, history)
+        # Measured on 115 game positions: -7.0% nodes at depth 4, -2.7% at depth 5 (scripts/compare_orderings.py)
+        policy_scores = {}
+        if use_policy and checks + others:
+            policy_scores = dict(zip(checks + others, self.policy.move_scores(board, checks + others)))
+            # Checks keep their place in front, the network decides the order among them
+            checks.sort(key=lambda move: policy_scores[move], reverse=True)
 
         others.sort(
             key=lambda move: (
@@ -117,6 +110,8 @@ class MinimaxAgent(Agent):
                     (board.turn, move.from_square, move.to_square),
                     0,
                 ),
+                # Without policy every move gets 0 here, so the order is exactly the handcrafted one
+                policy_scores.get(move, 0),
             ),
             reverse=True,
         )
