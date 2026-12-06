@@ -198,3 +198,17 @@ scripts/compare_orderings.py compares move orders by node count to a fixed depth
 **First observation:** one more ply costs ~5-8x the time so far (example: depth 3 0.21 s, depth 4 1.57 s). With a 1 s budget the choice is mostly "depth 4 or depth 5", and depth 5 often doesn't fit in 3x the budget. The table will show how often it fits; that decides max_factor and the budget for the experiments.
 
 **Oracle (first step after the data job):** the table knows every loss, so the best stopping depth per position can be computed. That is the ceiling for any controller: if fixed time is already close to it, Phase 5 can't gain much, and we know that before training.
+
+## Phase 5 - The table before training: thinking longer is worth little for our engine (06/12)
+
+**What we expected:** some positions are critical, there one more ply finds a better move, so moving time from easy to critical positions gives better moves at the same total time.
+
+**What the table shows (2 454 positions, analysis before any training, so we know the room for a controller):**
+- The fixed-time curve is flat: 16x more time (0.25 -> 4 s) lowers the loss by only 23% (ACPL 88.7 -> 73.3). One more ply costs 5-8x the time so far (median depth 4 at 0.85 s, depth 5 at 1.29 s, depth 6 at 2.00 s).
+- Deeper isn't always better: thinking 3 s instead of 1 s gives a better move (by Stockfish) in 13.5% of positions but a worse one in 11.4%. Our evaluation and search at depth 5-6 still make different mistakes, not fewer (and part of it is noise in judging close moves at Stockfish depth 14).
+- In 33.9% of positions every depth gives the same move: there time is pure waste. But a perfect "stability" rule (stop those at depth 3, give the saved time to the others) only lowers the loss by 2%, because the extra time is worth little.
+- The oracle (knows the losses) halves the loss with on average 0.17x the time, but that is mostly picking the lucky depth, which no controller can know. A realistic controller sits between -2% and the -10% of thinking 3x longer everywhere.
+
+**What this means for Phase 5 (L9, value of information):** thinking longer only pays when the extra information is likely to change the decision for the better. For our engine at this level that is rare, so the main benefit of a controller is saving time on stable positions (a third of them), not finding better moves. That is a result in itself for the report, measured before training.
+
+**Consequences for the method:** (1) the differences between methods are small compared to the noise per position (std 0.037), so one test set of a few hundred positions can't show them: we evaluate with k-fold cross-validation by game (L4) so every position is tested once; (2) more positions help the measurement more than the training (a linear Q-function has ~15 weights), so the table job keeps running; (3) a clock match will not show such a difference in 40 games, it stays a check that nothing breaks.
