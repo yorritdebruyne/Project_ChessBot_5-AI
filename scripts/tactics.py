@@ -9,6 +9,7 @@ import chess
 from fiveaichess.agents.minimax_agent import MinimaxAgent
 from fiveaichess.utilities.combined_utility import CombinedUtility
 from fiveaichess.utilities.nn_utility import NNUtility
+from fiveaichess.utilities.nn_policy import NNPolicy
 
 
 """
@@ -21,6 +22,7 @@ or a move that must be avoided (am).
 Default suite: Win At Chess (WAC), 300 tactical positions.
 
 Usage: python -m scripts.tactics --time 5 --limit 50 --utility nn
+       python -m scripts.tactics --time 1 --depth 20 --limit 50 --utility nn --policy nn/policy_weights.npz
 """
 
 DEFAULT_EPD = os.path.join(os.path.dirname(__file__), '../data/wac.epd')
@@ -33,7 +35,7 @@ UTILITIES = {
 }
 
 
-def run_tactics(epd_path: str, time_limit: float, depth: int, limit: int, utility_name: str):
+def run_tactics(epd_path: str, time_limit: float, depth: int, limit: int, utility_name: str, policy_path: str | None = None):
     solved = 0
     tested = 0
     failed_ids = []
@@ -44,12 +46,13 @@ def run_tactics(epd_path: str, time_limit: float, depth: int, limit: int, utilit
 
     # Load the utility once (the network weights don't have to be read for every position)
     utility = UTILITIES[utility_name]()
+    policy = NNPolicy(policy_path) if policy_path else None
 
     for line in lines[:limit]:
         board, ops = chess.Board.from_epd(line)
         position_id = ops.get('id', f"position {tested + 1}")
 
-        agent = MinimaxAgent(utility, time_limit, depth=depth)
+        agent = MinimaxAgent(utility, time_limit, depth=depth, policy=policy)
 
         # Hide the "info ..." lines of the agent
         with contextlib.redirect_stdout(io.StringIO()):
@@ -72,7 +75,7 @@ def run_tactics(epd_path: str, time_limit: float, depth: int, limit: int, utilit
         print(f"{position_id:>10}  {'OK  ' if correct else 'FAIL'}  played {board.san(move):>7}  expected {expected}")
 
     print('-' * 50)
-    print(f"{utility_name}: solved {solved}/{tested} ({100 * solved / max(tested, 1):.0f}%) in {time.time() - start_total:.0f} s")
+    print(f"{utility_name}{' + policy' if policy_path else ''}: solved {solved}/{tested} ({100 * solved / max(tested, 1):.0f}%) in {time.time() - start_total:.0f} s")
 
 
 if __name__ == '__main__':
@@ -82,6 +85,7 @@ if __name__ == '__main__':
     parser.add_argument('--depth', type=int, default=3, help='maximum depth (until iterative deepening exists)')
     parser.add_argument('--limit', type=int, default=50, help='number of positions to test')
     parser.add_argument('--utility', choices=UTILITIES, default='combined')
+    parser.add_argument('--policy', default=None, help='policy weights file (default: handcrafted move order)')
     args = parser.parse_args()
 
-    run_tactics(args.epd, args.time, args.depth, args.limit, args.utility)
+    run_tactics(args.epd, args.time, args.depth, args.limit, args.utility, args.policy)
