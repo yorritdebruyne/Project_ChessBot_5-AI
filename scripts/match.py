@@ -3,6 +3,7 @@ import math
 import argparse
 import contextlib
 import io
+import time
 from datetime import datetime
 
 import chess
@@ -32,6 +33,10 @@ Usage: python -m scripts.match --games 20 --sf-skill 0 --utility nn
        python -m scripts.match --games 20 --depth 20 --agent-time 1 --utility nn --policy nn/policy_weights.npz --vs-utility nn
                                                                               (with vs without policy network, same evaluation)
        python -m scripts.match --auto-elo                                    (adaptive Elo estimate)
+       python -m scripts.match --games 20 --clock 30+0.5 --utility nn --policy nn/policy_weights.npz --vs-utility nn --vs-policy nn/policy_weights.npz
+                                                                              (game clock: base 30 s + 0.5 s per move, Phase 5)
+With --clock both players get a clock (wtime/btime/winc/binc like a GUI), the agents have no depth cap and decide
+their own time per move; running out of time loses the game. The summary shows the average time per move per player.
 Stockfish is found via the environment variable UCI_ENGINE_PATH.
 """
 
@@ -73,10 +78,11 @@ class AgentPlayer:
         self.name = name
         self.agent = agent
 
-    def play(self, board: chess.Board) -> chess.Move:
+    def play(self, board: chess.Board, constraints: dict | None = None) -> chess.Move:
         # Hide the "info ..." lines and give the agent a copy, so it can't change the real board
+        # constraints: the clock (wtime/btime/winc/binc in ms) with --clock, otherwise none (fixed time per move)
         with contextlib.redirect_stdout(io.StringIO()):
-            return self.agent.calculate_move(board.copy())
+            return self.agent.calculate_move(board.copy(), constraints or {})
 
     def quit(self):
         pass
@@ -94,8 +100,13 @@ class UCIPlayer:
             self.engine.configure(options)
         self.limit = chess.engine.Limit(time=time_limit)
 
-    def play(self, board: chess.Board) -> chess.Move:
-        return self.engine.play(board, self.limit).move
+    def play(self, board: chess.Board, constraints: dict | None = None) -> chess.Move:
+        limit = self.limit
+        if constraints:
+            # Game clock (--clock): Stockfish divides its own time, like in a GUI
+            limit = chess.engine.Limit(white_clock=constraints['wtime'] / 1000, black_clock=constraints['btime'] / 1000,
+                                       white_inc=constraints['winc'] / 1000, black_inc=constraints['binc'] / 1000)
+        return self.engine.play(board, limit).move
 
     def set_elo(self, elo: int):
         self.engine.configure({'UCI_LimitStrength': True, 'UCI_Elo': elo})
@@ -131,15 +142,19 @@ def player_name(name: str, weights, depth: int, policy=None) -> str:
 
 
 def create_players(args):
+    # With a clock the clock decides the time per move (no extra cap), otherwise --agent-time seconds per move
+    agent_time = 1e9 if args.clock else args.agent_time
     player_a = AgentPlayer(player_name(args.utility, args.weights, args.depth, args.policy),
-                           MinimaxAgent(create_utility(args.utility, args.weights), args.agent_time, depth=args.depth,
-                                        policy=NNPolicy(args.policy) if args.policy else None))
+                           MinimaxAgent(create_utility(args.utility, args.weights), agent_time, depth=args.depth,
+                                        policy=NNPolicy(args.policy) if args.policy else None,
+                                        max_factor=args.max_factor))
 
     # Our agent against our agent with another utility (or another network, or with/without policy)
     if args.vs_utility:
         player_b = AgentPlayer(player_name(args.vs_utility, args.vs_weights, args.depth, args.vs_policy),
-                               MinimaxAgent(create_utility(args.vs_utility, args.vs_weights), args.agent_time, depth=args.depth,
-                                            policy=NNPolicy(args.vs_policy) if args.vs_policy else None))
+                               MinimaxAgent(create_utility(args.vs_utility, args.vs_weights), agent_time, depth=args.depth,
+                                            policy=NNPolicy(args.vs_policy) if args.vs_policy else None,
+                                            max_factor=args.vs_max_factor))
         return player_a, player_b
 
     uci_engine_path = os.getenv('UCI_ENGINE_PATH')
@@ -157,10 +172,15 @@ def create_players(args):
     return player_a, player_b
 
 
-def play_game(white, black, opening: str, max_plies: int) -> chess.pgn.Game:
+def play_game(white, black, opening: str, max_plies: int, clock: tuple[float, float] | None = None,
+              time_used: dict | None = None) -> chess.pgn.Game:
     board = chess.Board()
     for move in opening.split():
         board.push_uci(move)
+
+    # Game clock (--clock): (base, increment) in seconds; remaining time per color
+    remaining = {chess.WHITE: clock[0], chess.BLACK: clock[0]} if clock else None
+    move_times = [] # seconds per played move (after the opening), stored in the PGN as %emt
 
     result = None
     while not board.is_game_over(claim_draw=True):
@@ -170,7 +190,26 @@ def play_game(white, black, opening: str, max_plies: int) -> chess.pgn.Game:
             break
 
         player = white if board.turn == chess.WHITE else black
-        move = player.play(board)
+        constraints = None
+        if clock:
+            constraints = {'wtime': int(remaining[chess.WHITE] * 1000), 'btime': int(remaining[chess.BLACK] * 1000),
+                           'winc': int(clock[1] * 1000), 'binc': int(clock[1] * 1000)}
+        move_started = time.perf_counter()
+        move = player.play(board, constraints)
+        move_time = time.perf_counter() - move_started
+        move_times.append(move_time)
+        if time_used is not None:
+            spent, moves = time_used.get(player, (0.0, 0))
+            time_used[player] = (spent + move_time, moves + 1)
+
+        # Out of time loses the game (with --clock)
+        if clock:
+            remaining[board.turn] -= move_time
+            if remaining[board.turn] <= 0:
+                print(f"{player.name} lost on time")
+                result = '0-1' if board.turn == chess.WHITE else '1-0'
+                break
+            remaining[board.turn] += clock[1]
 
         # An illegal move loses the game
         if move is None or move not in board.legal_moves:
@@ -187,6 +226,12 @@ def play_game(white, black, opening: str, max_plies: int) -> chess.pgn.Game:
     game.headers['White'] = white.name
     game.headers['Black'] = black.name
     game.headers['Result'] = result
+    if clock:
+        game.headers['TimeControl'] = f"{clock[0]:g}+{clock[1]:g}"
+    # Time per move in the PGN (%emt), so we can see later where an agent thought longer (Phase 5)
+    nodes = list(game.mainline())[len(opening.split()):]
+    for node, move_time in zip(nodes, move_times):
+        node.set_emt(move_time)
     return game
 
 
@@ -202,6 +247,7 @@ def elo_difference(score: float) -> float:
 def play_match(args):
     player_a, player_b = create_players(args)
     wins = draws = losses = 0
+    time_used = {} # player -> (seconds, moves), to check the average time per move
 
     os.makedirs(RESULTS_DIR, exist_ok=True)
     pgn_path = os.path.join(RESULTS_DIR, f"match_{datetime.now():%Y%m%d_%H%M}.pgn")
@@ -213,7 +259,7 @@ def play_match(args):
             a_is_white = i % 2 == 0
             white, black = (player_a, player_b) if a_is_white else (player_b, player_a)
 
-            game = play_game(white, black, opening, args.max_plies)
+            game = play_game(white, black, opening, args.max_plies, args.clock, time_used)
             result = game.headers['Result']
 
             # Count the result from player A's point of view
@@ -238,6 +284,11 @@ def play_match(args):
     print('-' * 50)
     print(f"{player_a.name} vs {player_b.name}: +{wins} ={draws} -{losses}  score {100 * score:.0f}%")
     print(f"Elo difference: {elo_difference(score):+.0f}  (only reliable with many games)")
+    if args.clock:
+        print(f"Clock {args.clock[0]:g}+{args.clock[1]:g} s")
+    for label, player in (('A', player_a), ('B', player_b)):
+        spent, moves = time_used.get(player, (0.0, 0))
+        print(f"Average time per move {label} {player.name}: {spent / max(moves, 1):.3f} s ({moves} moves)")
     print(f"Games saved in {pgn_path}")
 
 
@@ -441,13 +492,26 @@ if __name__ == '__main__':
     parser.add_argument('--vs-weights', default=None, help='weights file for --vs-utility nn (default nn/value_weights.npz, the active network)')
     parser.add_argument('--policy', default=None, help='policy weights file for our agent (default: handcrafted move order)')
     parser.add_argument('--vs-policy', default=None, help='policy weights file for the --vs-utility agent (default: handcrafted move order)')
+    parser.add_argument('--clock', default=None,
+                        help='game clock "base+increment" in seconds, e.g. 30+0.5 (default: fixed time per move)')
+    parser.add_argument('--max-factor', type=float, default=1.0,
+                        help='our agent may think up to this factor x its normal budget (Phase 5, only with a controller)')
+    parser.add_argument('--vs-max-factor', type=float, default=1.0, help='same for the --vs-utility agent')
     parser.add_argument('--auto-elo', action='store_true',
                         help='adapt Stockfish Elo to estimate our rating (default: NN, 300 games)')
     args = parser.parse_args()
 
     if args.games is None:
         args.games = 300 if args.auto_elo else 20
-    if args.depth is None and not args.auto_elo:
+    if args.clock:
+        try:
+            base, increment = args.clock.split('+')
+            args.clock = (float(base), float(increment))
+        except ValueError:
+            parser.error('--clock must look like 30+0.5')
+        if args.auto_elo:
+            parser.error('--clock cannot be combined with --auto-elo')
+    if args.depth is None and not args.auto_elo and not args.clock:
         args.depth = 3
     if args.utility is None:
         args.utility = 'nn' if args.auto_elo else 'combined'

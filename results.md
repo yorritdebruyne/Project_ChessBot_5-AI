@@ -116,3 +116,12 @@ Same test positions for all networks (scripts/eval_value.py, AI-assisted; same l
 |---|---|---|---|---|
 | 06/12 | policy-net (after merge 4386ad7, Phase 4 changes not yet committed) | compare_orderings depth 4, handcrafted vs tiebreak (= MinimaxAgent(policy=NNPolicy()) since 06/12), run by Yorrit | v3 (nn/value_weights.npz), policy full head (nn/policy_weights.npz), data/ordering_positions.txt (115 game positions) | handcrafted 3 123 017 nodes; tiebreak 3 040 890 (**-2.6%**, fewer in 75 / more in 39 positions); 335 s / 313 s |
 
+
+## Phase 5 - Time model, think-controller hook, clock matches (06/12)
+
+| Date | Commit | Test | Settings | Result |
+|---|---|---|---|---|
+| 06/12 | think-controller (before commit) | Default settings play exactly as before: old vs new calculate_move (budget + maximum, should_continue hook, controller=None, max_factor=1.0), checked by Claude | 10 bench positions + first 20 of data/ordering_positions.txt, with and without policy = 60 searches, v3 + policy full head, fixed depth 3 and 4 | **60/60 identical at depth 3 and at depth 4** (best move, total nodes, and per depth move/score/nodes); nodes 326 479 = 326 479 (depth 3), 1 750 441 = 1 750 441 (depth 4); deadline identical for 14 time settings (no clock, movetime, wtime/btime with and without increment/movestogo, time_limit_move 1 and 15 s) |
+| 06/12 | think-controller (before commit) | Hook works with a test controller (stop when the best move is the same for 3 depths), checked by Claude | max_factor 3 with clock 30+0.5 / 2 without clock / movetime 0.5 s | controller called after every finished depth with (elapsed, budget, maximum) = (.., 1.0, 3.0) / (.., 1.0, 2.0) / (.., 0.5, 0.5); search stopped at maximum 3.03 s / 2.01 s / 0.55 s; time per depth stored (example: depth 3 0.21 s, depth 4 1.57 s) |
+| 06/12 | think-controller (before commit) | match.py --clock smoke test (Claude's test machine, not the laptop) | --clock 10+0.2 vs Stockfish UCI_Elo 1800 (Stockfish on the same clock), 2 games | runs, no time losses; average time per move ours 0.332 s, Stockfish 0.365 s; %emt per move in the PGN |
+| 06/12 | think-controller (before commit) | build_think_table.py test (Claude's test machine, not the laptop) | 4 positions, cap 2 s, Stockfish depth 14 | 20 504 candidate positions in results/match_*.pgn (train 15 056 / val 2 093 / test 3 355, split by game); ~2.3 s per position (search 2.0 s + Stockfish 0.2-0.4 s); deepest finished depth: d3 1, d4 3 -> time per position on the laptop still to measure |

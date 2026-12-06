@@ -40,10 +40,17 @@ class MinimaxAgent(Agent):
         depth: int | None = None,
         policy=None,
         policy_min_depth: int = 2,
+        controller=None,
+        max_factor: float = 1.0,
     ):
         super().__init__(utility, time_limit_move)
         # Save in class
         self.depth = depth
+        # Phase 5: think controller that decides after every finished depth "play now" or "one ply deeper"
+        # None = always one ply deeper until the deadline (fixed time per move), so the effect can be measured (ablation)
+        self.controller = controller
+        # Hard maximum per move = max_factor x the normal budget; 1.0 = no thinking longer (same as before Phase 5)
+        self.max_factor = max_factor
         # Phase 4: policy network (NNPolicy) that breaks ties in the order of the quiet moves (after checks, killers, history)
         # None = the handcrafted order (checks first, then killers + history), so the effect can be measured (ablation)
         self.policy = policy
@@ -61,7 +68,8 @@ class MinimaxAgent(Agent):
                 chess.KING: 20000
             }
         self.MATE_SCORE = 100_000
-        self.iteration_results: list[tuple[int, Move, float, int]] = []
+        # Per finished depth: (depth, best move, score (white-positive), nodes, seconds of this depth)
+        self.iteration_results: list[tuple[int, Move, float, int, float]] = []
         # TODO: Add transposition table (dict: zobrist hash -> depth, score, flag, best move)
         #       Use chess.polyglot.zobrist_hash(board) as key
         self.killer_moves: dict[int, list[Move]] = {}
@@ -382,7 +390,7 @@ class MinimaxAgent(Agent):
     # Chooses the best move with iterative deepening and alpha-beta pruning.
     # Search time comes from movetime, the remaining clock and increment,
     # or the configured fallback time limit.
-    # Each completed iteration stores its depth, score, node count and principal move.
+    # Each completed iteration stores its depth, principal move, score, node count and time.
     # The search checks its deadline at the root and every 1024 nodes.
     # TODO: Later: opening book (chess.polyglot) and endgame tablebases (chess.syzygy)
     def _uci_score(self, score: float) -> str:
@@ -396,8 +404,12 @@ class MinimaxAgent(Agent):
         return f"score cp {int(score * 100)}"
 
     def calculate_move(self, board: Board, constraints: dict[str, int] = {}) -> Move | None:
+        # Phase 5: two times instead of one
+        # budget  = the normal time for this move (what the search used before Phase 5)
+        # maximum = hard deadline, the search is aborted there; the controller may think up to here
         if 'movetime' in constraints:
-            search_time = constraints['movetime'] / 1000
+            budget = constraints['movetime'] / 1000
+            maximum = budget # The GUI asks for exactly this time, no thinking longer
         else:
             own_time_key = 'wtime' if board.turn == chess.WHITE else 'btime'
             own_increment_key = 'winc' if board.turn == chess.WHITE else 'binc'
@@ -407,16 +419,21 @@ class MinimaxAgent(Agent):
             if own_time is not None:
                 moves_to_go = constraints.get('movestogo', 40)
                 moves_to_go = moves_to_go if moves_to_go > 0 else 40
-                search_time = min(
+                budget = min(
                     self.time_limit_move,
                     (own_time / 1000) / moves_to_go + (own_increment / 1000) * 0.8,
                 )
+                # Never more than a fifth of the clock on one move, so we can't lose on time
+                maximum = min(self.max_factor * budget, (own_time / 1000) / 5)
+                budget = min(budget, maximum)
             else:
-                search_time = self.time_limit_move
+                budget = self.time_limit_move
+                maximum = self.max_factor * budget
 
-        search_time = max(0.05, search_time)
+        budget = max(0.05, budget)
+        maximum = max(budget, maximum)
         search_started = time.perf_counter()
-        self.search_deadline = search_started + search_time
+        self.search_deadline = search_started + maximum
 
         self.nodes = 0 # Reset at the start of every move
         self.cutoffs = 0
@@ -447,6 +464,7 @@ class MinimaxAgent(Agent):
             alpha = -float('inf')
             beta = float('inf')
             nodes_before_iteration = self.nodes
+            iteration_started = time.perf_counter()
             iteration_completed = False
             
             try:
@@ -488,7 +506,8 @@ class MinimaxAgent(Agent):
 
             last_best_move = iteration_best_move
             iteration_nodes = self.nodes - nodes_before_iteration
-            self.iteration_results.append((depth, iteration_best_move, iteration_best_value, iteration_nodes))
+            iteration_time = time.perf_counter() - iteration_started
+            self.iteration_results.append((depth, iteration_best_move, iteration_best_value, iteration_nodes, iteration_time))
             
             score = iteration_best_value if maximizing_player else -iteration_best_value
             elapsed_ms = int((time.perf_counter() - search_started) * 1000)
@@ -498,5 +517,15 @@ class MinimaxAgent(Agent):
                 flush=True,
             )
             depth += 1
+
+            # Phase 5: play now or one ply deeper? (default: always deeper, the deadline stops the search)
+            if not self.should_continue(search_board, time.perf_counter() - search_started, budget, maximum):
+                break
         return last_best_move
+
+    def should_continue(self, board: Board, elapsed: float, budget: float, maximum: float) -> bool:
+        # Called after every finished depth, iteration_results holds all finished depths of this move
+        if self.controller is None:
+            return True
+        return self.controller.should_continue(board, self.iteration_results, elapsed, budget, maximum)
         
