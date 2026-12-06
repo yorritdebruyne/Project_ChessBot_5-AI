@@ -25,6 +25,7 @@ The report graphs and tables are made from this file.
 |---|---|---|---|---|
 | 28/11 | 64343ac | Lichess eval database, test run | `--limit 1000000`, every 100th line | 10 000 lines read: 7 286 kept, 2 714 skipped as noisy (27%: in check or best move is a capture), 0 broken; 7 129 / 82 / 75 |
 | 28/11 | 64343ac | Lichess eval database, full run (`data/shards`) | every 100th line of the whole file, quiet positions only, split 98/1/1 via FEN hash | 2 927 057 positions: train 2 868 353 / val 29 289 / test 29 415 (97.99 / 1.00 / 1.00%); mates 11.7%; median cp 0; ~21 pieces per position; 21 min; TODO: kept / skipped noisy from the terminal output |
+| 05/12 | policy-net branch (05/12 evening) | Lichess eval database, full run (`data/shards_10`) | every 10th line of the whole file (`--sample-every 10`), same filters and FEN-hash split as data/shards (so the old test positions stay test positions) | 417 210 000 lines read (whole file): 29 265 437 kept (7.0%), 12 515 633 skipped as noisy (in check or best move a capture), 5 168 broken; train 28 680 446 (29 shards) / val 292 135 / test 292 856; ~54 min (from the shard file times; overnight, laptop otherwise idle); ~600 MB on disk; log results/build_shards_10.log |
 
 ## Evaluation
 
@@ -48,9 +49,13 @@ The report graphs and tables are made from this file.
 | 05/12 | 15baa4c (working tree: batched unpacking + train_value.py command line options) | data/shards (2 868 353) | sigmoid(cp/400) | 768-256-64-1 | lr 0.001, batch 512, 12 epochs, wd 0, CPU 28 s/epoch (5.5 min) | 0.6923 | 0.6026 | 90.31% | model selection; best epoch 6 (valid 0.6021), then valid loss rises to 0.6052 while train loss keeps falling (0.5965 -> 0.5919); 69.4% of the reducible loss removed (v1 68.5%); nn/value_weights_h256-64_wd0_sigmoid.npz; log results/train_h256-64.log |
 | 05/12 | 15baa4c (working tree) | data/shards (2 868 353) | sigmoid(cp/400) | 768-128-32-1 | lr 0.001, batch 512, 12 epochs, wd 1e-4 (Adam L2), CPU 29 s/epoch (5.9 min) | 0.6923 | 0.6079 | 88.10% | model selection; best epoch 12 (valid 0.6077); train loss 0.6083 = valid loss: no overfitting but higher loss than v1 (65.3% of the reducible loss removed); nn/value_weights_h128-32_wd0.0001_sigmoid.npz; log results/train_wd1e-4.log |
 | 05/12 | 15baa4c (working tree) | data/shards (2 868 353) | linear: clip(cp, +-1000) scaled to [0, 1] | 768-128-32-1 | lr 0.001, batch 512, 12 epochs, wd 0, CPU 18 s/epoch (3.6 min) | 0.6923 | 0.6055 | 90.80% | model selection; best epoch 10 (valid 0.6050); loss NOT comparable with the sigmoid rows (other targets), accuracy on a slightly other set of clear positions (|cp| > 100 instead of ~80); to be judged by a match vs v1; nn/value_weights_h128-32_wd0_linear.npz; log results/train_linear.log |
+| 06/12 | policy-net branch (05/12 evening) | data/shards_10 (28 680 446) | sigmoid(cp/400) | 768-256-64-1 | lr 0.001, batch 512, 12 epochs, wd 0, CPU 223 s/epoch (44.7 min) | 0.6923 | 0.5943 | 92.46% | 10x more data; best epoch 12 (valid 0.5939), train 0.5929 ~ valid: no overfitting and still improving slowly; 75.8% of the reducible loss removed (same net on 2.9M: 69.4%); test set = 292 856 positions of the same kind as the old test set (see note below); nn/value_weights_h256-64_wd0_sigmoid_shards_10.npz; log results/train_h256-64_shards_10.log |
+| 06/12 | policy-net branch (05/12 evening) | data/shards_10 (28 680 446) | sigmoid(cp/400) | 768-128-32-1 | lr 0.001, batch 512, 12 epochs, wd 0, CPU 150 s/epoch (30.1 min) | 0.6923 | 0.5965 | 91.48% | 10x more data; best epoch 11 (valid 0.5961), train 0.5960 = valid: no overfitting; 74.1% of the reducible loss removed (same net on 2.9M: 68.5%); better than 256-64 on 2.9M (0.6026); nn/value_weights_h128-32_wd0_sigmoid_shards_10.npz; log results/train_h128-32_shards_10.log |
 
 Batched unpacking (nn/dataset.py, 05/12): 128-32 now 18-29 s per epoch vs ~55 s before (30-epoch run of 28/11), 1.9-3.1x faster; the spread between the two 128-32 runs (29 vs 18 s) is probably other load on the laptop.
 Speed of the 256-64 network in the engine (05/12, scripts/check_nn_utility.py, 2 000 positions from random games): numpy vs torch max logit difference 1.91e-06, symmetry 0/2 000, start position +0.10 pawns, board_value 26 703 evals/s (37.4 us) vs v1 31 407 evals/s (31.8 us): 15% slower.
+
+Model size x data size (06/12, test loss, sigmoid label, 12 epochs): 128-32: 0.6037 (2.9M) -> 0.5965 (29M); 256-64: 0.6026 (2.9M) -> 0.5943 (29M). The 29M test set is 10x bigger than the 2.9M one but drawn the same way (same file, same filters, same FEN-hash split, and it contains all old test positions); both baselines are 0.6923, so the numbers compare well, but not on exactly the same positions. Epoch time scales linearly with the data: 256-64 28 s (2.9M) -> 223 s (29M).
 
 ## Value network - model selection matches (vs v1, same search)
 
@@ -81,3 +86,26 @@ Speed of the 256-64 network in the engine (05/12, scripts/check_nn_utility.py, 2
 | 05/12 | policy-net (uncommitted) | compare_orderings depth 4, game positions | data/ordering_positions.txt: 115 positions (ply 20/40/60 of the 40 games 256-64 vs v1) | handcrafted 3 523 266; replace 3 318 458 (**-5.8%**, fewer in 77 / more in 36); replace_keepchecks 3 277 859 (**-7.0%**, 84 / 28); tiebreak 3 276 540 (**-7.0%**, 85 / 28); root 3 371 726 (-4.3%, 72 / 31) |
 | 05/12 | policy-net (uncommitted) | compare_orderings depth 4 vs 5, first 40 game positions | same file, --limit 40 | depth 4: handcrafted 1 303 140, tiebreak 1 231 321 (-5.5%, 26 / 13), replace_keepchecks 1 231 721 (-5.5%, 28 / 10); depth 5: handcrafted 7 535 238, tiebreak 7 332 951 (**-2.7%**, 28 / 12), replace_keepchecks 7 378 428 (-2.1%, 26 / 13) |
 
+
+## Value network - same test set and matches vs v2 (06/12)
+
+Same test positions for all networks (scripts/eval_value.py, AI-assisted; same loss and accuracy as train_value.py via ValueLearner.test; log results/eval_value_2x2.log):
+
+| Network | Data | data/shards test (29 415; baseline 0.6923, floor 0.5630) | data/shards_10 test (292 856; baseline 0.6923, floor 0.5616) |
+|---|---|---|---|
+| 128-32 (v1) | 2.9M | 0.6037 / 90.07% / 68.6% | 0.6032 / 89.82% / 68.2% |
+| 256-64 (v2) | 2.9M | 0.6026 / 90.31% / 69.4% | 0.6022 / 90.24% / 68.9% |
+| 128-32 | 29M | 0.5972 / 91.61% / 73.6% | 0.5965 / 91.48% / 73.2% |
+| 256-64 | 29M | 0.5947 / 92.51% / 75.5% | 0.5943 / 92.46% / 75.0% |
+
+(test loss / accuracy on clear positions / share of the reducible loss baseline -> floor removed; the order is the same on both test sets)
+
+| Date | Commit | Candidate vs v2 (nn/value_weights.npz = 256-64 on 2.9M) | Settings | Result |
+|---|---|---|---|---|
+| 06/12 | policy-net branch | 256-64 on 29M (nn/value_weights_h256-64_wd0_sigmoid_shards_10.npz), part 1 | 1 s per move, depth cap 20, 20 games, openings 0-9 | +8 =10 -2, 65%, Elo diff +108 (95% about +2 to +237); results/match_20261206_0657.pgn, results/match_shards10_vs_v2.log |
+| 06/12 | policy-net branch | 256-64 on 29M, part 2 | same, openings 10-19 (--first-opening 10) | +6 =13 -1, 62.5%, +89 (95% about +1 to +189); results/match_20261206_0732.pgn, results/match_shards10_vs_v2_part2.log |
+| 06/12 | policy-net branch | 256-64 on 29M, both parts | 40 games, 20 openings, both colours | **+14 =23 -3, 63.75%, about +98 Elo (95% about +30 to +175)**; as white +9 =9 -2, as black +5 =14 -1 -> clearly better than v2 |
+| 06/12 | policy-net branch | 128-32 on 29M (nn/value_weights_h128-32_wd0_sigmoid_shards_10.npz) | 1 s per move, depth cap 20, 20 games, openings 0-9 | +6 =13 -1, 62.5%, +89 (95% about +1 to +189); as white +2 =7 -1, as black +4 =6 -0; results/match_20261206_0803.pgn, results/match_128-32_shards10_vs_v2.log |
+| 06/12 | policy-net branch | Head-to-head: 256-64 on 29M vs 128-32 on 29M, part 1 | 1 s per move, depth cap 20, 20 games, openings 0-9 | 256-64: +1 =16 -3, 45%, -35 (95% about -108 to +35); results/match_20261206_0854.pgn, results/match_256_vs_128_shards10.log |
+| 06/12 | policy-net branch | Head-to-head, part 2 | same, openings 10-19 (--first-opening 10) | 256-64: +6 =11 -3, 57.5%, +53 (95% about -53 to +168); results/match_20261206_0934.pgn, results/match_256_vs_128_shards10_part2.log |
+| 06/12 | policy-net branch | Head-to-head, both parts | 40 games, 20 openings, both colours | **256-64: +7 =27 -6, 51.25%, about +9 Elo (95% about -55 to +73): equal strength**; 256-64 as white +4 =12 -4, as black +3 =15 -2 -> by the rule set beforehand (128-32 only if 256-64 scores 40% or less) 256-64 on 29M becomes v3 |
