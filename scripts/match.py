@@ -31,6 +31,7 @@ Usage: python -m scripts.match --games 20 --sf-skill 0 --utility nn
        python scripts/match.py --games 20 --sf-elo 1400
        python -m scripts.match --games 20 --depth 20 --agent-time 1 --utility nn --policy nn/policy_weights.npz --vs-utility nn
                                                                               (with vs without policy network, same evaluation)
+       python -m scripts.match --auto-elo                                    (adaptive Elo estimate)
 Stockfish is found via the environment variable UCI_ENGINE_PATH.
 """
 
@@ -89,11 +90,16 @@ class UCIPlayer:
     def __init__(self, name: str, path: str, options: dict, time_limit: float):
         self.name = name
         self.engine = chess.engine.SimpleEngine.popen_uci(path)
-        self.engine.configure(options)
+        if options:
+            self.engine.configure(options)
         self.limit = chess.engine.Limit(time=time_limit)
 
     def play(self, board: chess.Board) -> chess.Move:
         return self.engine.play(board, self.limit).move
+
+    def set_elo(self, elo: int):
+        self.engine.configure({'UCI_LimitStrength': True, 'UCI_Elo': elo})
+        self.name = f"Stockfish Elo {elo}"
 
     def quit(self):
         self.engine.quit()
@@ -120,7 +126,8 @@ def player_name(name: str, weights, depth: int, policy=None) -> str:
     # Same for the policy network (Phase 4)
     if policy:
         name += ' + ' + os.path.splitext(os.path.basename(policy))[0]
-    return f"MinimaxAgent {name} d{depth}"
+    depth_label = f"d{depth}" if depth is not None else "iterative" # no depth cap (--auto-elo): time decides
+    return f"MinimaxAgent {name} {depth_label}"
 
 
 def create_players(args):
@@ -234,22 +241,228 @@ def play_match(args):
     print(f"Games saved in {pgn_path}")
 
 
+def play_calibration_batch(
+    player_a: AgentPlayer,
+    player_b: UCIPlayer,
+    rating: int,
+    game_count: int,
+    first_game: int,
+    total_games: int,
+    max_plies: int,
+    pgn_path: str,
+) -> tuple[int, int, int]:
+    player_b.set_elo(rating)
+    wins = draws = losses = 0
+
+    for game_number in range(first_game, first_game + game_count):
+        opening = OPENINGS[(game_number // 2) % len(OPENINGS)]
+        a_is_white = game_number % 2 == 0
+        white, black = (player_a, player_b) if a_is_white else (player_b, player_a)
+        game = play_game(white, black, opening, max_plies)
+        result = game.headers['Result']
+
+        if result == '1/2-1/2':
+            draws += 1
+        elif (result == '1-0') == a_is_white:
+            wins += 1
+        else:
+            losses += 1
+
+        game.headers['Event'] = 'Automatic Elo calibration'
+        game.headers['Round'] = str(game_number + 1)
+        with open(pgn_path, 'a') as pgn_file:
+            print(game, file=pgn_file, end='\n\n')
+        print(
+            f"Game {game_number + 1}/{total_games}: "
+            f"{white.name} - {black.name} {result}",
+            flush=True,
+        )
+
+    return wins, draws, losses
+
+
+def auto_calibrate_elo(args):
+    search_mode = (
+        f"depth {args.depth}"
+        if args.depth is not None
+        else f"time-limited iterative deepening ({args.agent_time:g}s/move)"
+    )
+    print(
+        f"Starting automatic Elo calibration: up to {args.games} games "
+        f"with {args.utility} utility, {search_mode}.",
+        flush=True,
+    )
+    # Same agent as in a normal match, so --weights and --policy also work here (Phase 8: Elo of the final engine)
+    player_a = AgentPlayer(
+        player_name(args.utility, args.weights, args.depth, args.policy),
+        MinimaxAgent(create_utility(args.utility, args.weights), args.agent_time, depth=args.depth,
+                     policy=NNPolicy(args.policy) if args.policy else None),
+    )
+    player_b = None
+
+    try:
+        uci_engine_path = os.getenv('UCI_ENGINE_PATH')
+        if not uci_engine_path:
+            raise EnvironmentError('Environment variable UCI_ENGINE_PATH not defined')
+
+        player_b = UCIPlayer("Stockfish", uci_engine_path, {}, args.sf_time)
+        options = player_b.engine.options
+        if 'UCI_LimitStrength' not in options or 'UCI_Elo' not in options:
+            raise RuntimeError('Automatic calibration requires Stockfish UCI_Elo support')
+
+        elo_option = options['UCI_Elo']
+        if elo_option.min is None or elo_option.max is None:
+            raise RuntimeError('Stockfish UCI_Elo option must provide minimum and maximum ratings')
+
+        min_elo = int(elo_option.min)
+        max_elo = int(elo_option.max)
+        if min_elo >= max_elo:
+            raise RuntimeError('Stockfish UCI_Elo option has an invalid rating range')
+
+        target_elo = args.sf_elo if args.sf_elo is not None else 1500
+        target_elo = min(max(target_elo, min_elo), max_elo)
+        print(
+            f"Stockfish Elo range: {min_elo}-{max_elo}; "
+            f"starting at {target_elo}.",
+            flush=True,
+        )
+        lower_elo = min_elo
+        upper_elo = max_elo
+        total_games = 0
+        batch_number = 0
+        batch_size = 20
+        warmup_limit = args.games // 2
+        pgn_path = os.path.join(
+            RESULTS_DIR,
+            f"auto_elo_{datetime.now():%Y%m%d_%H%M%S}.pgn",
+        )
+        os.makedirs(RESULTS_DIR, exist_ok=True)
+
+        while total_games + batch_size <= warmup_limit:
+            batch_number += 1
+            wins, draws, losses = play_calibration_batch(
+                player_a,
+                player_b,
+                target_elo,
+                batch_size,
+                total_games,
+                args.games,
+                args.max_plies,
+                pgn_path,
+            )
+            total_games += batch_size
+            score = (wins + 0.5 * draws) / batch_size
+            print(
+                f"Calibration batch {batch_number}: Stockfish {target_elo}, "
+                f"+{wins} ={draws} -{losses}, score {100 * score:.0f}%"
+            )
+
+            if abs(score - 0.5) <= 0.05:
+                break
+
+            if score > 0.5:
+                lower_elo = target_elo
+            else:
+                upper_elo = target_elo
+
+            if upper_elo - lower_elo <= 100:
+                target_elo = round((lower_elo + upper_elo) / 2)
+                break
+            if target_elo in (min_elo, max_elo):
+                break
+
+            target_elo = round((lower_elo + upper_elo) / 2)
+
+        final_games = args.games - total_games
+        wins, draws, losses = play_calibration_batch(
+            player_a,
+            player_b,
+            target_elo,
+            final_games,
+            total_games,
+            args.games,
+            args.max_plies,
+            pgn_path,
+        )
+        final_score = (wins + 0.5 * draws) / final_games
+        smoothed_score = (wins + 0.5 * draws + 0.5) / (final_games + 1)
+        rating_difference = elo_difference(smoothed_score)
+        estimated_elo = target_elo + rating_difference
+        score_error = math.sqrt(smoothed_score * (1 - smoothed_score) / final_games)
+        elo_error = (
+            1.96 * 400 * score_error
+            / (math.log(10) * smoothed_score * (1 - smoothed_score))
+        )
+
+        print('-' * 50)
+        print(
+            f"Final batch vs Stockfish Elo {target_elo}: "
+            f"+{wins} ={draws} -{losses}, score {100 * final_score:.1f}% "
+            f"({final_games} games)"
+        )
+        print(
+            f"Estimated rating: {estimated_elo:.0f} +/- {elo_error:.0f} Elo "
+            f"(approx. 95% interval)"
+        )
+        if estimated_elo < min_elo or estimated_elo > max_elo:
+            print(
+                f"Note: estimate is outside Stockfish's configurable range "
+                f"({min_elo}-{max_elo}); treat it as an approximate bound."
+            )
+        print(f"Total calibration games: {total_games + final_games}")
+        print(f"Games saved in {pgn_path}")
+    finally:
+        player_a.quit()
+        if player_b is not None:
+            player_b.quit()
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--games', type=int, default=20)
-    parser.add_argument('--depth', type=int, default=3, help='depth of our agent')
+    parser.add_argument('--games', type=int, default=None,
+                        help='games to play (default: 20; with --auto-elo: maximum, default 300)')
+    parser.add_argument(
+        '--depth',
+        type=int,
+        default=None,
+        help='maximum search depth (default: 3 for regular matches; no cap with --auto-elo)',
+    )
     parser.add_argument('--agent-time', type=float, default=5.0, help='seconds per move for our agent')
     parser.add_argument('--sf-skill', type=int, default=0, help='Stockfish Skill Level (0-20)')
-    parser.add_argument('--sf-elo', type=int, default=None, help='Stockfish UCI_Elo (overrules skill level)')
+    parser.add_argument('--sf-elo', type=int, default=None,
+                        help='fixed Stockfish UCI_Elo; starting point with --auto-elo')
     parser.add_argument('--sf-time', type=float, default=0.1, help='seconds per move for Stockfish')
     parser.add_argument('--max-plies', type=int, default=300)
     parser.add_argument('--first-opening', type=int, default=0, help='index of the first opening (10 = the 10 openings a 20-game match does not use)')
-    parser.add_argument('--utility', choices=UTILITIES, default='combined', help='utility of our agent')
+    parser.add_argument('--utility', choices=UTILITIES, default=None,
+                        help='utility (default: combined; with --auto-elo: nn)')
     parser.add_argument('--vs-utility', choices=UTILITIES, default=None, help='play against our agent with this utility instead of Stockfish')
-    parser.add_argument('--weights', default=None, help='weights file for --utility nn (default nn/value_weights.npz = v1)')
-    parser.add_argument('--vs-weights', default=None, help='weights file for --vs-utility nn (default nn/value_weights.npz = v1)')
+    parser.add_argument('--weights', default=None, help='weights file for --utility nn (default nn/value_weights.npz, the active network)')
+    parser.add_argument('--vs-weights', default=None, help='weights file for --vs-utility nn (default nn/value_weights.npz, the active network)')
     parser.add_argument('--policy', default=None, help='policy weights file for our agent (default: handcrafted move order)')
     parser.add_argument('--vs-policy', default=None, help='policy weights file for the --vs-utility agent (default: handcrafted move order)')
+    parser.add_argument('--auto-elo', action='store_true',
+                        help='adapt Stockfish Elo to estimate our rating (default: NN, 300 games)')
     args = parser.parse_args()
 
-    play_match(args)
+    if args.games is None:
+        args.games = 300 if args.auto_elo else 20
+    if args.depth is None and not args.auto_elo:
+        args.depth = 3
+    if args.utility is None:
+        args.utility = 'nn' if args.auto_elo else 'combined'
+    if args.games <= 0:
+        parser.error('--games must be positive')
+    if args.depth is not None and args.depth < 1:
+        parser.error('--depth must be positive')
+    if args.auto_elo and (args.games < 40 or args.games % 2 != 0):
+        parser.error('--auto-elo needs an even budget of at least 40 games')
+    if args.auto_elo and args.games > 300:
+        parser.error('--auto-elo is capped at 300 games')
+    if args.auto_elo and args.vs_utility:
+        parser.error('--auto-elo cannot be combined with --vs-utility')
+
+    if args.auto_elo:
+        auto_calibrate_elo(args)
+    else:
+        play_match(args)
