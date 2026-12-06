@@ -143,3 +143,9 @@ Analysis by Claude on the snapshot of data/think_table.jsonl. Loss = expected-sc
 | Oracle (knows Stockfish's losses, may think up to 3x B, B = 1 s) | loss 0.0117 / ACPL 49.8 (-48% vs fixed) with only 0.17 s on average: optimistic ceiling, it also profits from lucky shallow moves no controller can know |
 | Stability oracle (knows which positions never change their move: those stop at depth 3, the others get 1.43 s, max 3 s, average 1 s) | loss 0.0219 vs 0.0223 fixed (-2%) |
 | Measurable? | std of the per-position difference 1 s vs 3 s = 0.037 -> on 390 test positions the standard error is ~0.0019, as big as the whole gain of 3x more time -> evaluate with k-fold cross-validation by game on all positions instead of one small test set |
+
+## Phase 5 - Controllers in the engine (06/12)
+
+| Date | Commit | Test | Settings | Result |
+|---|---|---|---|---|
+| 06/12 | think-controller (think_controller.py not yet committed) | get_features, RuleController and ApproximateQController in MinimaxAgent, checked by Claude (test machine) | Position r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4, v3 + policy, budget 1 s, max_factor 3 (fixed: max_factor 1) | Fixed time: depth 3 in 1.01 s (depth 4 aborted). RuleController: depth 4 in 1.27 s (best move changed at depth 3 -> deeper, stable after depth 4 and depth 5 wouldn't fit before 3 s -> stop). ApproximateQController with all weights 0: stops after depth 3 in 0.17 s (Q equal). Features match the documented example (stable_depths 0.4, score_change 0.013, closeness_to_zero 0.97), sign correct with black to move, mate score gives closeness_to_zero 0 without overflow |
