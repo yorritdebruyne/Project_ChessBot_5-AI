@@ -14,6 +14,7 @@ from fiveaichess.agents.minimax_agent import MinimaxAgent
 from fiveaichess.utilities.combined_utility import CombinedUtility
 from fiveaichess.utilities.nn_utility import NNUtility
 from fiveaichess.utilities.nn_policy import NNPolicy
+from fiveaichess.agents.think_controller import RuleController, load_think_controller
 
 
 """
@@ -35,6 +36,10 @@ Usage: python -m scripts.match --games 20 --sf-skill 0 --utility nn
        python -m scripts.match --auto-elo                                    (adaptive Elo estimate)
        python -m scripts.match --games 20 --clock 30+0.5 --utility nn --policy nn/policy_weights.npz --vs-utility nn --vs-policy nn/policy_weights.npz
                                                                               (game clock: base 30 s + 0.5 s per move, Phase 5)
+       python -m scripts.match --games 40 --depth 20 --agent-time 1 --vs-agent-time 2 --utility nn --policy nn/policy_weights.npz --vs-utility nn --vs-policy nn/policy_weights.npz
+                                                                              (fixed 1 s vs fixed 2 s: what a doubling of time is worth)
+       python -m scripts.match --games 40 --clock 30+0.5 --utility nn --policy nn/policy_weights.npz --controller fqi --vs-utility nn --vs-policy nn/policy_weights.npz
+                                                                              (think controller vs fixed time on the same clock, Phase 5)
 With --clock both players get a clock (wtime/btime/winc/binc like a GUI), the agents have no depth cap and decide
 their own time per move; running out of time loses the game. The summary shows the average time per move per player.
 Stockfish is found via the environment variable UCI_ENGINE_PATH.
@@ -130,31 +135,54 @@ def create_utility(name: str, weights):
     return UTILITIES[name]()
 
 
-def player_name(name: str, weights, depth: int, policy=None) -> str:
+# Think controllers (Phase 5): none = fixed time per move, rule = RuleController, fqi = trained weights of the engine
+CONTROLLERS = ('none', 'rule', 'fqi')
+
+
+def create_controller(name: str):
+    # The controller decides after every depth "play now or deeper", None = always deeper until the deadline
+    if name == 'rule':
+        return RuleController()
+    if name == 'fqi':
+        return load_think_controller()
+    return None
+
+
+def player_name(name: str, weights, depth: int, policy=None, controller: str = 'none', agent_time: float | None = None) -> str:
     # The weights file name goes into the PGN, so we know later which network played
     if name == 'nn' and weights:
         name += ' ' + os.path.splitext(os.path.basename(weights))[0]
     # Same for the policy network (Phase 4)
     if policy:
         name += ' + ' + os.path.splitext(os.path.basename(policy))[0]
+    # Same for the think controller (Phase 5)
+    if controller != 'none':
+        name += ' + ' + controller
     depth_label = f"d{depth}" if depth is not None else "iterative" # no depth cap (--auto-elo): time decides
-    return f"MinimaxAgent {name} {depth_label}"
+    # The time per move goes into the name when the two sides get a different time (otherwise the names are equal)
+    time_label = f" {agent_time:g}s" if agent_time is not None else ""
+    return f"MinimaxAgent {name} {depth_label}{time_label}"
 
 
 def create_players(args):
     # With a clock the clock decides the time per move (no extra cap), otherwise --agent-time seconds per move
     agent_time = 1e9 if args.clock else args.agent_time
-    player_a = AgentPlayer(player_name(args.utility, args.weights, args.depth, args.policy),
+    vs_agent_time = 1e9 if args.clock else args.vs_agent_time
+    # Show the time per move in the names only when the two sides think a different time
+    show_time = not args.clock and args.vs_utility and args.vs_agent_time != args.agent_time
+    player_a = AgentPlayer(player_name(args.utility, args.weights, args.depth, args.policy, args.controller,
+                                       agent_time if show_time else None),
                            MinimaxAgent(create_utility(args.utility, args.weights), agent_time, depth=args.depth,
                                         policy=NNPolicy(args.policy) if args.policy else None,
-                                        max_factor=args.max_factor))
+                                        controller=create_controller(args.controller), max_factor=args.max_factor))
 
     # Our agent against our agent with another utility (or another network, or with/without policy)
     if args.vs_utility:
-        player_b = AgentPlayer(player_name(args.vs_utility, args.vs_weights, args.depth, args.vs_policy),
-                               MinimaxAgent(create_utility(args.vs_utility, args.vs_weights), agent_time, depth=args.depth,
+        player_b = AgentPlayer(player_name(args.vs_utility, args.vs_weights, args.depth, args.vs_policy, args.vs_controller,
+                                           vs_agent_time if show_time else None),
+                               MinimaxAgent(create_utility(args.vs_utility, args.vs_weights), vs_agent_time, depth=args.depth,
                                             policy=NNPolicy(args.vs_policy) if args.vs_policy else None,
-                                            max_factor=args.vs_max_factor))
+                                            controller=create_controller(args.vs_controller), max_factor=args.vs_max_factor))
         return player_a, player_b
 
     uci_engine_path = os.getenv('UCI_ENGINE_PATH')
@@ -479,6 +507,7 @@ if __name__ == '__main__':
         help='maximum search depth (default: 3 for regular matches; no cap with --auto-elo)',
     )
     parser.add_argument('--agent-time', type=float, default=5.0, help='seconds per move for our agent')
+    parser.add_argument('--vs-agent-time', type=float, default=None, help='seconds per move for the --vs-utility agent (default: same as --agent-time)')
     parser.add_argument('--sf-skill', type=int, default=0, help='Stockfish Skill Level (0-20)')
     parser.add_argument('--sf-elo', type=int, default=None,
                         help='fixed Stockfish UCI_Elo; starting point with --auto-elo')
@@ -494,15 +523,25 @@ if __name__ == '__main__':
     parser.add_argument('--vs-policy', default=None, help='policy weights file for the --vs-utility agent (default: handcrafted move order)')
     parser.add_argument('--clock', default=None,
                         help='game clock "base+increment" in seconds, e.g. 30+0.5 (default: fixed time per move)')
-    parser.add_argument('--max-factor', type=float, default=1.0,
-                        help='our agent may think up to this factor x its normal budget (Phase 5, only with a controller)')
-    parser.add_argument('--vs-max-factor', type=float, default=1.0, help='same for the --vs-utility agent')
+    parser.add_argument('--controller', choices=CONTROLLERS, default='none',
+                        help='think controller of our agent: none = fixed time, rule, fqi = trained (Phase 5)')
+    parser.add_argument('--vs-controller', choices=CONTROLLERS, default='none', help='same for the --vs-utility agent')
+    parser.add_argument('--max-factor', type=float, default=None,
+                        help='our agent may think up to this factor x its normal budget (default: 3 with a controller, 1 without)')
+    parser.add_argument('--vs-max-factor', type=float, default=None, help='same for the --vs-utility agent')
     parser.add_argument('--auto-elo', action='store_true',
                         help='adapt Stockfish Elo to estimate our rating (default: NN, 300 games)')
     args = parser.parse_args()
 
     if args.games is None:
         args.games = 300 if args.auto_elo else 20
+    if args.vs_agent_time is None:
+        args.vs_agent_time = args.agent_time
+    # A controller can only think longer with a maximum above the budget: 3 = what the controller was trained with
+    if args.max_factor is None:
+        args.max_factor = 3.0 if args.controller != 'none' else 1.0
+    if args.vs_max_factor is None:
+        args.vs_max_factor = 3.0 if args.vs_controller != 'none' else 1.0
     if args.clock:
         try:
             base, increment = args.clock.split('+')

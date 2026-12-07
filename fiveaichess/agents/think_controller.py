@@ -1,4 +1,7 @@
 import math
+import json
+
+from pathlib import Path
 
 import chess
 
@@ -11,7 +14,8 @@ ThinkController
 Decides after every finished depth of iterative deepening: play now, or search one ply deeper (Phase 5).
 
 How the engine uses it:
-    agent = MinimaxAgent(utility, 15.0, policy=NNPolicy(), controller=RuleController(), max_factor=3.0)
+    agent = MinimaxAgent(utility, 15.0, policy=NNPolicy(), controller=load_think_controller(), max_factor=3.0)
+    (load_think_controller reads the trained weights from nn/think_weights_fqi.json, RuleController() also works)
     After every finished depth, MinimaxAgent.calculate_move calls
         controller.should_continue(board, iteration_results, elapsed, budget, maximum)
     True = search one ply deeper, False = stop and play the best move of the last finished depth.
@@ -43,6 +47,10 @@ from data/think_table.jsonl and calls get_features), so the controller sees the 
 """
 
 MATE_SCORE = 100_000 # Same as MinimaxAgent.MATE_SCORE
+
+# Weights of the controller the engine plays with (fitted Q-iteration, trained by scripts/train_think.py)
+# Path from this file, so it also works when En Croissant starts the engine from another folder (like NNUtility)
+DEFAULT_THINK_WEIGHTS = Path(__file__).resolve().parents[2] / "nn" / "think_weights_fqi.json"
 
 # Feature names, fixed order (weights file and reports use these names), all scaled to roughly 0..1
 # Last = the depth that just finished, before = the depth before it, scores from the side to move in pawns
@@ -344,3 +352,24 @@ class ApproximateQController(ThinkController):
         # Greedy: the action with the highest Q-value (no exploration when playing)
         features = get_features(board, iteration_results, elapsed, budget, maximum)
         return self.getQValue(features, 'deeper') > self.getQValue(features, 'stop')
+
+
+def load_think_controller(path: str | Path = DEFAULT_THINK_WEIGHTS) -> ApproximateQController:
+    """
+    Reads a weights file of scripts/train_think.py and returns the controller that plays with it.
+
+    path:    JSON file with 'features', 'min_depth' and 'weights' (action -> feature name -> float)
+             default nn/think_weights_fqi.json
+    Returns: ApproximateQController with those weights, ready for MinimaxAgent(..., controller=...)
+
+    Use it with max_factor=3.0 in MinimaxAgent: the weights were trained with maximum = 3 x budget
+    (the file stores it as 'max_factor'), the features next_fits and elapsed depend on it.
+    """
+    with open(path) as weights_file:
+        saved = json.load(weights_file)
+
+    # The weights belong to the features in this order: if FEATURES changed after training they mean something else
+    if saved['features'] != FEATURES:
+        raise ValueError(f"{path} was trained with other features, run scripts/train_think.py again")
+
+    return ApproximateQController(weights=saved['weights'], min_depth=saved['min_depth'])
