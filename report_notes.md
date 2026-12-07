@@ -222,3 +222,42 @@ scripts/compare_orderings.py compares move orders by node count to a fixed depth
 **Approximate Q-learning (5c, ApproximateQController):** Q(s, a) = sum of weights x features with one weight vector per action (stop / deeper), the update of Lab 3 with discount 1 (short episodes). In the engine it only plays greedily with learned weights. With all weights 0 both actions have Q = 0 and it stops after the minimum depth.
 
 **Example of the idea in one position (budget 1 s, maximum 3 s):** fixed time plays the move of depth 3 because depth 4 doesn't finish within 1 s. The rule controller sees that the best move changed at depth 3, searches depth 4 (1.27 s in total) and then stops because the search is stable and depth 5 wouldn't fit before 3 s. That is the "think longer in critical positions" behaviour, which is why the time model needed a maximum above the budget.
+
+## Phase 5 - The table depends on the laptop: busy-laptop filter (06-07/12)
+
+**Problem:** every row stores how long each depth took on the laptop. When the laptop is busy with other programs (chat app, PyCharm, browser, git), the same search takes longer, so the row says depth 5 costs more than it really does. The moves and Stockfish scores of such a row are still right (a finished depth gives the same move at any speed), only the clock is wrong. The controller learns exactly that trade-off (is one more depth worth its time?), so wrong times would teach it wrong lessons.
+
+**How we detect it:** the positions were shuffled before the run, so position difficulty is spread evenly over the file. A slow stretch of rows in file order can only be the laptop. Per row we take nodes / seconds, then a rolling median over 51 rows (robust against single slow positions), compared with the normal speed (75th percentile of those medians, ~15 000 nodes/s). Rows below 0.85x are left out. Filtering per row instead would remove the positions that are slow by nature (expensive move generation) and bias the table against them.
+
+**What happened:** on 06/12 1 929 rows were made below 0.85x (worst stretch 14:30-15:05 at 40-65%, while the laptop was used for other work). Whenever someone worked on the laptop the speed dropped to ~70-80%, overnight it stayed at ~97%. We kept a full backup, moved those rows out and measured them again on an idle laptop (133.7 min, all at normal speed). Final table: 20 678 rows, 20 622 used. Lesson for timing data: run measurements on an idle machine and check the speed afterwards instead of assuming it.
+
+## Phase 5 - Full table: the picture before training holds (07/12)
+
+With 20 622 positions (8x the snapshot) every number of the snapshot analysis comes back within noise: fixed time 1 s loss 0.0215 (snapshot 0.0223), median time to depth 4 0.84 s (0.85), 33.1% of positions never change their move (33.9%), oracle -50% (-48%). The difference 3 s vs 1 s is now clearly measurable: -0.0021 +- 0.0003 (-10%), with 3 s better in 14.3% and worse in 11.4% of positions. The stability oracle gives -4% (snapshot -2%).
+
+Correction: the average depths logged for the snapshot (3.2 to 9.8) were inflated by one K+Q vs K position with 12 711 depths (every move is an immediate draw). The scripts keep at most 30 depths per row; the real averages are 2.9 (0.25 s) to 4.7 (4 s).
+
+With all positions in the cross-validation the standard error of a paired difference is 0.0003 (0.0006 on the test split alone): small enough to see differences of ~5% between methods.
+
+## Phase 5 - Training and evaluation: a controller is worth ~1.8x more time (07/12)
+
+**Setup (why this way):** the table lets us replay every controller on every position in microseconds, so we can compare methods on 20 622 positions instead of a few games. Every method gets the same average time (1 s, maximum 3 s): the one knob of each method (stable_factor for the rule, lambda for the learned controllers) is set by bisection on the training folds. Without that rule a method could look better just by thinking longer on average. 5-fold cross-validation by game (L4): knobs and weights are chosen on 4 folds and tested on the 5th, so every position is judged by a controller that never saw its game. The differences are reported per position against fixed time (paired), because the loss of one position is noisy (std ~0.036) but the noise is the same for both methods.
+
+**Two ways to learn the same linear Q-function:** Q-learning with the Lab 3 update (epsilon-greedy episodes through the table, one weight update per step) is the course method. Fitted Q-iteration fits the same Q(s, a) = w_a . f(s) in batch with least squares. Why both: the losses per position are noisy (std ~0.05) while the value of one more depth is small (~0.002), so the step-by-step updates keep jumping around. With alpha 0.05 the average time even went up and down as lambda rose, so lambda couldn't be tuned to the budget. 60 epochs with a decaying alpha fixed most of it. The table knows the outcome of both actions in every state, so the batch version needs no exploration and averages over all states at once (no learning rate), which gives a smooth curve.
+
+**Result at the same average time (1 s):**
+- Rule: loss 0.0202, **-0.0012 +- 0.0002 vs fixed 1 s (-5.6%)**, ~6 standard errors, so a real effect.
+- Fitted Q-iteration: 0.0204, -0.0011 +- 0.0002 (-5.1%), equal to the rule (+0.0002 +- 0.0002).
+- Q-learning (Lab 3 update): 0.0208, -0.0007 +- 0.0002 (-3.3%), worse than the rule (+0.0006 +- 0.0002), and its lambda bisection didn't land on the budget in 2 of 5 folds (1.058 s on average).
+- On the fixed-time curve (interpolated on a log time axis) the rule at 1 s plays like fixed time at ~1.8 s, fitted Q-iteration ~1.7 s, Q-learning ~1.4 s. So a controller is worth almost doubling the thinking time, without using more time.
+- The rule beats the stability oracle (-4%): it doesn't only stop stable searches, it also spends the saved time where the move changed or the score dropped.
+- The realistic range we predicted before training (between -2% and -10%) holds: -5.6% is about half of what 3x more time everywhere gives (-10%).
+
+**The curves (figure results/think_training.png):** both learned curves lie below the fixed-time curve over the whole range. The gain is largest at small budgets (0.25 s: 0.0225 vs 0.0259), partly because the controllers always finish depth 3 while fixed 0.25 s sometimes has to play the move of depth 2. Near 2 s the curves meet fixed time again because the maximum stays at 3 s (no room left to move time). The rule never uses more than ~1.42 s on average (it only goes deeper while the next depth fits the budget or the search is unstable), and the tuned stable_factor is 0: the best use of the rule is to stop a stable search as soon as depth 3 is done.
+
+**What the learned weights say (deeper - stop, > 0 pushes to deeper):** fitted Q-iteration mostly uses depth (-0.017: deeper is worth less the deeper you are, each depth costs 5-8x more), score_drop (+0.005: go deeper when the score falls) and legal_moves (-0.006: positions with many moves are expensive to search). Q-learning finds the same signs for the stability features (stable_depths -0.014, best_move_changed +0.009, score_drop +0.014) but also odd ones (elapsed +0.018) because its lambda is tiny (time almost free) and the features are correlated (depth, elapsed and next_fits move together). Weights of correlated features should not be read one by one; the decision only depends on their combination.
+
+**Why learning doesn't beat the rule here (L6/L9):** the useful information is a few clear signals (move changed, score dropped, stable for 2 depths) that the rule already uses as thresholds. A linear Q-function needs to predict the loss of the move (mostly unpredictable noise) to compare stop and deeper, and its decision boundary is linear in the features. With 20 622 positions it reaches the rule, but it can't find signals that aren't in the features. Ideas: a small Q-network (non-linear), or features we don't have yet (policy spread at the root, a win/draw/loss head).
+
+**Choice for the engine:** open (Yorrit). Rule and fitted Q-iteration are equal offline; the rule needs no training, fitted Q-iteration is the learned version (AI technique, criterion 2). Next: a clock match controller vs fixed time as a check that it works in real games (small gains like 5% are not measurable in 40 games, the Phase 4 lesson).
+
