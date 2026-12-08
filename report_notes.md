@@ -315,3 +315,26 @@ With all positions in the cross-validation the standard error of a paired differ
 **Caveat:** the 20/11 baseline ran at depth 3 and 5 s/move, the later runs at 1 s/move without a depth limit. So the "search" step also contains that change in settings, not only the new search code. The network step is clean (same search, same settings).
 
 **For the report (ablation table):** old search + Combined -382, new search + Combined +53, new search + network +338, plus the later steps measured against Stockfish 1800 (~1610 -> ~1720).
+
+## Phase 6 - Tuning the handcrafted evaluation: logistic regression beats local search (08/12)
+
+**Why:** CombinedUtility uses hand-picked weights (3 sets chosen by move number, x0.1), its parts are on different scales and pawnPush is always 0. Phase 6 replaces the guesses with weights learned from the same Lichess positions as the value network, and compares two course methods to learn them (L3 local search, L4 gradient descent).
+
+**Design:**
+- New features (eval_features.py), all from the pieces only, because the shards store only 12 bitboards (no move number, no castling): material, bishop pair, mobility per piece type (safe squares: not own pieces, not attacked by enemy pawns), pawn shield, open files at the king, doubled / isolated / protected / passed pawns (passed per rank), rooks on (half-)open files, king zone attacked, tempo. Every feature is own minus opponent from the side to move (same convention as the network encoding).
+- Game phase from the remaining material instead of the move number (L8, "pieces become more valuable towards the end"): a game with early trades is an endgame at move 20, ply() can't see that. Every weight has a middlegame and an endgame value: eval = phase * mg + (1 - phase) * eg (tapered evaluation). Still linear in the weights.
+- Because eval is linear in the weights and the loss is cross-entropy on sigmoid(eval / 400), tuning is exactly logistic regression (L4), with the same label and loss as the value network. So the test loss of the handcrafted evaluation and of the network are directly comparable.
+- One feature function for the tuning (numpy, whole batch) and for the engine (Python ints, one board): only bit shifts and popcounts, tested equal on 300 random positions. Same reason as encoding.py: training and play must compute the same thing.
+
+**Results (test loss, lower = better; floor 0.5630):** hand-picked Combined 0.6291 -> tuned 50 weights 0.6159 -> tuned + piece-square tables 0.6127 -> value network 0.5947. Tuning closes ~40-50% of the gap between Combined and the network.
+
+**Method comparison (same 50 weights, same start):**
+- Gradient descent and hill climbing end on the same loss (0.6159) and almost the same weights. That fits the theory: the cross-entropy of logistic regression is convex, so there is one optimum and both reach it. Hill climbing is just slower: one weight at a time, 11 076 loss evaluations and 15 min vs 178 s for GD (and GD was already there after ~30 s).
+- Simulated annealing with the same budget is worse (0.6179). On a convex problem accepting worse steps only costs time: there is no local optimum to escape, so the random worse steps early on (start temperature: half of the worse steps accepted) must be undone later.
+- With 818 weights (piece-square tables) local search is no longer practical (each weight one at a time over 2.9M positions), gradient descent does it in 6 epochs of minibatches. So: local search (L3) works for a few weights and gives the same answer, gradients (L4) scale.
+
+**What the tuning learned (readable, like the E4 heatmap for the network):** passed pawns are worth much more the further they are (endgame +44 cp on rank 4 up to +446 on rank 7), the pawn shield helps in the middlegame (+25) but not in the endgame (-22, the king must be active), open files at the own king cost 40 cp in the middlegame, bishop pair +48 / +74, being on move +27 / +33, rooks on open files +45 in the middlegame, doubled pawns -73 in the endgame.
+
+**Caveat (honest):** the middlegame piece values are very small (pawn 13, rook -19 cp) and the endgame values very large (queen 1531). The phase itself is computed from the same pieces, so piece value and phase are mixed up in a linear model (correlated features). The blend at a typical phase is still sensible (pawn ~106 cp at phase 12). Also, 11.7% of the labels are mates (0 or 1), which a static evaluation can't predict.
+
+**Next:** matches with the same search (tuned vs hand-picked Combined, tuned vs network): does a lower loss give more Elo? The engine keeps NNUtility, TunedUtility is the baseline for the report and Plan B.

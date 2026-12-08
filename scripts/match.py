@@ -13,6 +13,7 @@ import chess.pgn
 from fiveaichess.agents.minimax_agent import MinimaxAgent
 from fiveaichess.utilities.combined_utility import CombinedUtility
 from fiveaichess.utilities.nn_utility import NNUtility
+from fiveaichess.utilities.tuned_utility import TunedUtility
 from fiveaichess.utilities.nn_policy import NNPolicy
 from fiveaichess.agents.think_controller import RuleController, load_think_controller
 
@@ -40,6 +41,8 @@ Usage: python -m scripts.match --games 20 --sf-skill 0 --utility nn
                                                                               (fixed 1 s vs fixed 2 s: what a doubling of time is worth)
        python -m scripts.match --games 40 --clock 30+0.5 --utility nn --policy nn/policy_weights.npz --controller fqi --vs-utility nn --vs-policy nn/policy_weights.npz
                                                                               (think controller vs fixed time on the same clock, Phase 5)
+       python -m scripts.match --games 40 --depth 20 --agent-time 1 --utility tuned --weights nn/eval_weights_gd.json --vs-utility combined
+                                                                              (tuned vs hand-picked handcrafted evaluation, Phase 6)
 With --clock both players get a clock (wtime/btime/winc/binc like a GUI), the agents have no depth cap and decide
 their own time per move; running out of time loses the game. The summary shows the average time per move per player.
 Stockfish is found via the environment variable UCI_ENGINE_PATH.
@@ -125,6 +128,7 @@ class UCIPlayer:
 UTILITIES = {
     'combined': CombinedUtility,
     'nn': NNUtility,
+    'tuned': TunedUtility,
 }
 
 
@@ -132,6 +136,9 @@ def create_utility(name: str, weights):
     # 'nn' with a weights file: another network (model selection); without: nn/value_weights.npz (v1)
     if name == 'nn' and weights:
         return NNUtility(weights)
+    # 'tuned' with a weights file: another tuning method (Phase 6); without: nn/eval_weights.json
+    if name == 'tuned' and weights:
+        return TunedUtility(weights)
     return UTILITIES[name]()
 
 
@@ -149,8 +156,8 @@ def create_controller(name: str):
 
 
 def player_name(name: str, weights, depth: int, policy=None, controller: str = 'none', agent_time: float | None = None) -> str:
-    # The weights file name goes into the PGN, so we know later which network played
-    if name == 'nn' and weights:
+    # The weights file name goes into the PGN, so we know later which network (or tuned evaluation) played
+    if name in ('nn', 'tuned') and weights:
         name += ' ' + os.path.splitext(os.path.basename(weights))[0]
     # Same for the policy network (Phase 4)
     if policy:
@@ -517,8 +524,8 @@ if __name__ == '__main__':
     parser.add_argument('--utility', choices=UTILITIES, default=None,
                         help='utility (default: combined; with --auto-elo: nn)')
     parser.add_argument('--vs-utility', choices=UTILITIES, default=None, help='play against our agent with this utility instead of Stockfish')
-    parser.add_argument('--weights', default=None, help='weights file for --utility nn (default nn/value_weights.npz, the active network)')
-    parser.add_argument('--vs-weights', default=None, help='weights file for --vs-utility nn (default nn/value_weights.npz, the active network)')
+    parser.add_argument('--weights', default=None, help='weights file for --utility nn (default nn/value_weights.npz, the active network) or --utility tuned (default nn/eval_weights.json)')
+    parser.add_argument('--vs-weights', default=None, help='weights file for --vs-utility nn (default nn/value_weights.npz, the active network) or --vs-utility tuned (default nn/eval_weights.json)')
     parser.add_argument('--policy', default=None, help='policy weights file for our agent (default: handcrafted move order)')
     parser.add_argument('--vs-policy', default=None, help='policy weights file for the --vs-utility agent (default: handcrafted move order)')
     parser.add_argument('--clock', default=None,
