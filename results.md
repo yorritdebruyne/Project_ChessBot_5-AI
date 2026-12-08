@@ -213,3 +213,29 @@ Engine on branch think-controller: v3 value network + policy network (nn/policy_
 | 07/12 23:06-08/12 00:10 | think-controller | Fitted Q-iteration controller vs fixed time, same clock | --clock 30+0.5, controller side max_factor 3, fixed side max_factor 1; results/match_clock_fqi_vs_fixed.log, results/match_20261207_2306.pgn | controller **+16 =16 -8, 60%, +70 Elo** (95% -14 to +164); as white +7 =8 -5, as black +9 =8 -3; **average 0.822 s per move (controller) vs 0.855 s (fixed)**; 0 time losses, 0 illegal moves, 117 plies per game |
 | 08/12 08:10-10:24 | think-controller | **Current engine vs Stockfish UCI_Elo 1800** (v3 + policy + fitted Q-iteration controller) | --clock 30+0.5 for both, 80 games (20 openings, each twice per colour; Stockfish plays randomly at limited strength); results/match_20261208_0810.pgn (the Tee log was not written, numbers from the PGN) | **+20 =22 -38, 38.75%, -80 Elo -> our Elo ~1720** (95% about 1650-1785); as white +7 =9 -24 (28.7%), as black +13 =13 -14 (48.7%); average time per move ours 0.879 s, Stockfish 1.03 s; compare 05/12 (v1, new search, 1 s per move fixed): ~1610 -> **~+110 Elo** |
 
+
+## Phase 5 optional - Q-network with fitted Q-iteration vs the linear Q-function (08/12)
+
+scripts/train_think_net.py (AI-assisted), same table and setup as train_think.py: 20 622 positions, budget 1 s, maximum 3 s, 5-fold cross-validation by game, lambda bisected on the training folds to equal average time. Q-network 13 features -> hidden (ReLU) -> 2 outputs (stop, deeper), neural fitted Q-iteration: 20 iterations x 100 full-batch Adam steps (lr 0.01, weight_decay 1e-4), targets x100. The linear fitted Q-iteration is trained again per fold as the paired reference (same lambdas as on 07/12: 0.00126-0.00140). Run in Claude's workspace on a copy of data/think_table.jsonl (timing doesn't matter, the times come from the table), 35.1 min for 3 sizes. Log: results/train_think_net.log, all numbers: results/think_net.json. Replay check: vectorised replay = should_continue on 300 test positions per fold, both controllers.
+
+| Method | Loss | ACPL | Avg time | Avg depth | vs fixed 1 s (paired, +- SE) | vs linear fqi (paired, +- SE) | Same action as linear | In-sample loss (training folds) |
+|---|---|---|---|---|---|---|---|---|
+| Fixed 1 s | 0.0215 | 79.4 | 1.000 s | 3.76 | - | - | - | - |
+| Linear fitted Q-iteration | 0.0204 | 76.2 | 0.994 s | 3.89 | -0.0011 +- 0.0002 | - | - | 0.0204 |
+| Q-network h16 | 0.0205 | 77.7 | 0.896 s | 3.74 | -0.0010 +- 0.0002 | +0.0001 +- 0.0002 | 71.0% | 0.0203 |
+| Q-network h32 | 0.0201 | 77.1 | 0.991 s | 3.79 | -0.0013 +- 0.0002 | -0.0003 +- 0.0001 | 67.7% | 0.0201 |
+| Q-network h64 | 0.0203 | 76.9 | 1.008 s | 3.75 | -0.0012 +- 0.0002 | -0.0001 +- 0.0001 | 66.6% | 0.0200 |
+
+Network lambdas per fold: h16 0.00128-0.00162, h32 0.00121-0.00169, h64 0.00107-0.00146. h16 lands below the budget (0.896 s, the bisection steps in time are coarse for this net). Final training MSE (x100 units squared) ~11 for every size.
+
+## Ablation: new search + Combined vs Stockfish skill 0 (08/12)
+
+Same settings as the 05/12 network run (1 s/move, depth cap 20, Stockfish skill 0 at 0.1 s, no policy, no controller), only --utility combined. Branch phase5-extras (= main 7fea035, no engine changes since the Phase 5 merge). Laptop on the charger, run 12:13-12:37. results/match_ablation_combined_skill0.log, results/match_20261208_1213.pgn. A first attempt at 11:54 stopped after 5 games (battery empty, on battery power, +2 =1 -2, results/match_20261208_1154.pgn), not used.
+
+| Engine vs Stockfish skill 0 (20 games) | Date / commit | Result | Score | Elo diff (95%) |
+|---|---|---|---|---|
+| Old search + Combined, depth 3, 5 s/move | 20/11 c62f345 | +1 =2 -17 | 10% | -382 |
+| **New search + Combined, 1 s/move** | **08/12 7fea035** | **+8 =7 -5** | **57.5%** | **+53 (about -75 to +200)** |
+| New search + value network v1, 1 s/move | 05/12 bd2511a | +15 =5 -0 | 87.5% | +338 |
+
+Combined as white +4 =2 -4, as black +4 =5 -1. Average time per move ours 1.077 s (1 216 moves), Stockfish 0.101 s; average game length 125.5 plies (network run 05/12: 67.5). Differences in score: network vs Combined (same search) +0.30 +- 0.10 (SE, ~3 SE); new vs old search (both Combined) +0.475 +- 0.11 (~4.4 SE). Split of the ~720 Elo: search ~+435, network ~+285.

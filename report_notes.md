@@ -284,3 +284,34 @@ With all positions in the cross-validation the standard error of a paired differ
 
 **Open question:** as white 28.7%, as black 48.7%. Usually white scores a bit better. The difference is about 2 standard errors (40 games per colour), so it may be chance, but worth checking per opening (some of the 20 openings may be bad for us with white).
 
+
+## Phase 5 optional - A Q-network doesn't beat the linear Q-function (08/12)
+
+**Why we tried it:** the linear Q-function can only add up the features. A small network (13 -> hidden -> 2, one output per action) can also learn combinations, e.g. "a score drop only matters when the next depth still fits". It links Lab 2 (networks) with Lab 3 (Q-learning) and costs nothing new: the table already has the outcome of both actions in every state. Same evaluation as the linear version (equal average time, 5-fold cross-validation by game, paired differences), with the linear fitted Q-iteration trained again per fold as the reference.
+
+**How it is trained (neural fitted Q-iteration):** the same targets as the linear version (stop = -loss of this depth, deeper = -lambda x time of the next depth + best Q of the next state). Every iteration computes the deeper targets with the current network and then trains it 100 full-batch Adam steps on both outputs, keeping its weights (warm start). Both targets are known in every state, so there is no masking and no exploration.
+
+**Result:** no network size is clearly better than linear. h16 +0.0001 +- 0.0002 (equal), h32 -0.0003 +- 0.0001, h64 -0.0001 +- 0.0001 (equal). h32 is 1.8 standard errors better, but it is the best of three sizes we tried, so that is within what chance gives (with 3 tries the chance that one looks 1.8 SE better by luck alone is ~10%). Honest conclusion: equal to linear and to the rule (0.0202).
+
+**Why not (L4, L6):**
+- The network does decide differently: only 67-71% of the test decisions are the same as linear. Since the loss is the same, those must mostly be states where stop and deeper are worth almost the same (another depth rarely changes the move), so the choice there barely matters.
+- In-sample vs held-out: the bigger nets fit the training folds slightly better (h64 0.0200 vs 0.0204 for linear) but not the test folds (0.0203). That is the start of overfitting: the extra capacity learns noise of the training positions.
+- The training error is the same for every size (~11 in x100 units): most of the target is the loss of the move, which is noise the features can't predict. The part that matters for the decision (stop vs deeper, ~0.002) is small next to it.
+- This confirms the Phase 5 diagnosis: the limit is the information in the features, not the shape of the Q-function. A non-linear Q-function can't find gain that the features don't contain. New signals would be needed (policy spread at the root, a win/draw/loss head).
+
+**For the report:** an "idea that didn't work, with the reason". The engine keeps the linear fitted Q-iteration controller: just as good, explainable (one weight per feature) and cheaper per decision.
+
+## Ablation: the new search gave ~60% of the progress, the network ~40% (08/12)
+
+**Why:** the ~720 Elo progress against Stockfish skill 0 (-382 on 20/11 to +338 on 05/12) came from Maarten's new search and the value network together. Playing the new search with the old Combined utility separates the two (same settings as the network run, only the utility changed).
+
+**Result (20 games):** new search + Combined scored 57.5% (+53 Elo). So:
+- old search -> new search (both Combined): 10% -> 57.5%, **~+435 Elo**, about 4.4 standard errors
+- Combined -> value network (same new search): 57.5% -> 87.5%, **~+285 Elo**, about 3 standard errors
+- both steps are clearly real, the search was the bigger one (~60/40, with a +-150 Elo margin per 20-game match the split is approximate)
+
+**Why the network still matters this much:** the Combined games last almost twice as long (125.5 vs 67.5 plies). Combined reaches good positions but struggles to win them, because it only counts material, mobility and king safety, while the network has learned from 29M Stockfish-scored positions which positions are really winning. This matches the earlier match network vs Combined with the same search (+168 Elo, 04/12).
+
+**Caveat:** the 20/11 baseline ran at depth 3 and 5 s/move, the later runs at 1 s/move without a depth limit. So the "search" step also contains that change in settings, not only the new search code. The network step is clean (same search, same settings).
+
+**For the report (ablation table):** old search + Combined -382, new search + Combined +53, new search + network +338, plus the later steps measured against Stockfish 1800 (~1610 -> ~1720).
