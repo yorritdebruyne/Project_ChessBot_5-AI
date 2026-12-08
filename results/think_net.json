@@ -1,0 +1,304 @@
+{
+ "positions": 20622,
+ "budget": 1.0,
+ "maximum": 3.0,
+ "folds": 5,
+ "iterations": 20,
+ "steps": 100,
+ "lr": 0.01,
+ "weight_decay": 0.0001,
+ "fixed": {
+  "positions": 20622,
+  "loss": 0.02145141955318877,
+  "acpl": 79.35859761419843,
+  "time": 1.0,
+  "depth": 3.761759286199205
+ },
+ "runs": [
+  {
+   "hidden": 16,
+   "per_fold": [
+    {
+     "fold": 0,
+     "positions": 5160,
+     "states": 13273,
+     "linear_lambda": 0.0013531553415597971,
+     "network_lambda": 0.0013995747340788203,
+     "network_train_mse": 11.778212547302246,
+     "train_loss_linear": 0.020264525313731536,
+     "train_loss_network": 0.02008569694861229,
+     "agreement_test": 0.6388156407745046
+    },
+    {
+     "fold": 1,
+     "positions": 3932,
+     "states": 9647,
+     "linear_lambda": 0.0013995747340788203,
+     "network_lambda": 0.0013531553415597971,
+     "network_train_mse": 11.464926719665527,
+     "train_loss_linear": 0.020269210934085624,
+     "train_loss_network": 0.020446308838750836,
+     "agreement_test": 0.7569192495076189
+    },
+    {
+     "fold": 2,
+     "positions": 3465,
+     "states": 8498,
+     "linear_lambda": 0.001264884239397751,
+     "network_lambda": 0.001279185693982322,
+     "network_train_mse": 11.495205879211426,
+     "train_loss_linear": 0.020390582739823304,
+     "train_loss_network": 0.020121920392194063,
+     "agreement_test": 0.6788656154389268
+    },
+    {
+     "fold": 3,
+     "positions": 4345,
+     "states": 10776,
+     "linear_lambda": 0.0013082755309933255,
+     "network_lambda": 0.0016198420033165695,
+     "network_train_mse": 11.562039375305176,
+     "train_loss_linear": 0.020858789820079052,
+     "train_loss_network": 0.0209386516929809,
+     "agreement_test": 0.7524127691165553
+    },
+    {
+     "fold": 4,
+     "positions": 3720,
+     "states": 9461,
+     "linear_lambda": 0.001264884239397751,
+     "network_lambda": 0.0013684548362174278,
+     "network_train_mse": 10.990728378295898,
+     "train_loss_linear": 0.020088294000958715,
+     "train_loss_network": 0.019907178540828473,
+     "agreement_test": 0.7397738082655111
+    }
+   ],
+   "linear": {
+    "positions": 20622,
+    "loss": 0.020370637971667303,
+    "acpl": 76.1509552904665,
+    "time": 0.9944405246823781,
+    "depth": 3.8873533119968964,
+    "vs_fixed": {
+     "mean": -0.0010807815815214658,
+     "se": 0.00019775479698752734,
+     "better": 0.09009795364174183,
+     "worse": 0.07283483658229076
+    }
+   },
+   "network": {
+    "positions": 20622,
+    "loss": 0.02047195715964775,
+    "acpl": 77.66205993599068,
+    "time": 0.896093797885753,
+    "depth": 3.742701968771215,
+    "vs_fixed": {
+     "mean": -0.0009794623935410168,
+     "se": 0.00021541244344917577,
+     "better": 0.08718843953059839,
+     "worse": 0.07385316652119096
+    },
+    "vs_linear": {
+     "mean": 0.00010131918798044901,
+     "se": 0.00015608431189347846,
+     "better": 0.05571719522839686,
+     "worse": 0.059984482591407234
+    }
+   },
+   "train_loss_linear": 0.020374280561735646,
+   "train_loss_network": 0.020299951282673312,
+   "agreement": 0.7096505662568967
+  },
+  {
+   "hidden": 32,
+   "per_fold": [
+    {
+     "fold": 0,
+     "positions": 5160,
+     "states": 13273,
+     "linear_lambda": 0.0013531553415597971,
+     "network_lambda": 0.001694353040191497,
+     "network_train_mse": 11.704423904418945,
+     "train_loss_linear": 0.020264525313731536,
+     "train_loss_network": 0.019934449001220874,
+     "agreement_test": 0.67226700821216
+    },
+    {
+     "fold": 1,
+     "positions": 3932,
+     "states": 9647,
+     "linear_lambda": 0.0013995747340788203,
+     "network_lambda": 0.0014475865232249385,
+     "network_train_mse": 11.293822288513184,
+     "train_loss_linear": 0.020269210934085624,
+     "train_loss_network": 0.020165813375854054,
+     "agreement_test": 0.6555405825645279
+    },
+    {
+     "fold": 2,
+     "positions": 3465,
+     "states": 8498,
+     "linear_lambda": 0.001264884239397751,
+     "network_lambda": 0.0014475865232249385,
+     "network_train_mse": 11.446066856384277,
+     "train_loss_linear": 0.020390582739823304,
+     "train_loss_network": 0.02018984612361684,
+     "agreement_test": 0.6994586961638033
+    },
+    {
+     "fold": 3,
+     "positions": 4345,
+     "states": 10776,
+     "linear_lambda": 0.0013082755309933255,
+     "network_lambda": 0.0012936488484259507,
+     "network_train_mse": 11.386497497558594,
+     "train_loss_linear": 0.020858789820079052,
+     "train_loss_network": 0.02017979976562616,
+     "agreement_test": 0.6729769858945805
+    },
+    {
+     "fold": 4,
+     "positions": 3720,
+     "states": 9461,
+     "linear_lambda": 0.001264884239397751,
+     "network_lambda": 0.0012092595649830088,
+     "network_train_mse": 10.84884262084961,
+     "train_loss_linear": 0.020088294000958715,
+     "train_loss_network": 0.019999796363040872,
+     "agreement_test": 0.692315822851707
+    }
+   ],
+   "linear": {
+    "positions": 20622,
+    "loss": 0.020370637971667303,
+    "acpl": 76.1509552904665,
+    "time": 0.9944405246823781,
+    "depth": 3.8873533119968964,
+    "vs_fixed": {
+     "mean": -0.0010807815815214658,
+     "se": 0.00019775479698752734,
+     "better": 0.09009795364174183,
+     "worse": 0.07283483658229076
+    }
+   },
+   "network": {
+    "positions": 20622,
+    "loss": 0.020106267880113562,
+    "acpl": 77.05033459412279,
+    "time": 0.991257118611192,
+    "depth": 3.7870235670643004,
+    "vs_fixed": {
+     "mean": -0.001345151673075204,
+     "se": 0.00021854016207284487,
+     "better": 0.09392881388808069,
+     "worse": 0.07996314615459219
+    },
+    "vs_linear": {
+     "mean": -0.0002643700915537382,
+     "se": 0.0001441759296712533,
+     "better": 0.0534380758413345,
+     "worse": 0.057171952283968576
+    }
+   },
+   "train_loss_linear": 0.020374280561735646,
+   "train_loss_network": 0.020093940925871762,
+   "agreement": 0.6774368405769045
+  },
+  {
+   "hidden": 64,
+   "per_fold": [
+    {
+     "fold": 0,
+     "positions": 5160,
+     "states": 13273,
+     "linear_lambda": 0.0013531553415597971,
+     "network_lambda": 0.0014639537070938716,
+     "network_train_mse": 11.668192863464355,
+     "train_loss_linear": 0.020264525313731536,
+     "train_loss_network": 0.020026171917897566,
+     "agreement_test": 0.6248775710088149
+    },
+    {
+     "fold": 1,
+     "positions": 3932,
+     "states": 9647,
+     "linear_lambda": 0.0013995747340788203,
+     "network_lambda": 0.001068583819357087,
+     "network_train_mse": 11.226795196533203,
+     "train_loss_linear": 0.020269210934085624,
+     "train_loss_network": 0.019965377591774254,
+     "agreement_test": 0.6905773815693999
+    },
+    {
+     "fold": 2,
+     "positions": 3465,
+     "states": 8498,
+     "linear_lambda": 0.001264884239397751,
+     "network_lambda": 0.0013082755309933255,
+     "network_train_mse": 11.384735107421875,
+     "train_loss_linear": 0.020390582739823304,
+     "train_loss_network": 0.019877841079834906,
+     "agreement_test": 0.6758060720169452
+    },
+    {
+     "fold": 3,
+     "positions": 4345,
+     "states": 10776,
+     "linear_lambda": 0.0013082755309933255,
+     "network_lambda": 0.0013995747340788203,
+     "network_train_mse": 11.30604076385498,
+     "train_loss_linear": 0.020858789820079052,
+     "train_loss_network": 0.020453845182423606,
+     "agreement_test": 0.6842984409799554
+    },
+    {
+     "fold": 4,
+     "positions": 3720,
+     "states": 9461,
+     "linear_lambda": 0.001264884239397751,
+     "network_lambda": 0.0011431559173793453,
+     "network_train_mse": 10.747254371643066,
+     "train_loss_linear": 0.020088294000958715,
+     "train_loss_network": 0.019573795544607704,
+     "agreement_test": 0.6681111933199451
+    }
+   ],
+   "linear": {
+    "positions": 20622,
+    "loss": 0.020370637971667303,
+    "acpl": 76.1509552904665,
+    "time": 0.9944405246823781,
+    "depth": 3.8873533119968964,
+    "vs_fixed": {
+     "mean": -0.0010807815815214658,
+     "se": 0.00019775479698752734,
+     "better": 0.09009795364174183,
+     "worse": 0.07283483658229076
+    }
+   },
+   "network": {
+    "positions": 20622,
+    "loss": 0.020250761991925336,
+    "acpl": 76.92454660071768,
+    "time": 1.0083590437396954,
+    "depth": 3.7548249442343127,
+    "vs_fixed": {
+     "mean": -0.0012006575612634285,
+     "se": 0.00021663152736362844,
+     "better": 0.09082533216952769,
+     "worse": 0.07666569682862961
+    },
+    "vs_linear": {
+     "mean": -0.00011987597974196258,
+     "se": 0.00014377843045187166,
+     "better": 0.05819028222286878,
+     "worse": 0.062069634371060035
+    }
+   },
+   "train_loss_linear": 0.020374280561735646,
+   "train_loss_network": 0.01997940626330761,
+   "agreement": 0.665840673700513
+  }
+ ]
+}
