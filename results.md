@@ -239,3 +239,24 @@ Same settings as the 05/12 network run (1 s/move, depth cap 20, Stockfish skill 
 | New search + value network v1, 1 s/move | 05/12 bd2511a | +15 =5 -0 | 87.5% | +338 |
 
 Combined as white +4 =2 -4, as black +4 =5 -1. Average time per move ours 1.077 s (1 216 moves), Stockfish 0.101 s; average game length 125.5 plies (network run 05/12: 67.5). Differences in score: network vs Combined (same search) +0.30 +- 0.10 (SE, ~3 SE); new vs old search (both Combined) +0.475 +- 0.11 (~4.4 SE). Split of the ~720 Elo: search ~+435, network ~+285.
+
+## Phase 6 - Tuning the handcrafted evaluation offline (08/12)
+
+nn/tune_eval.py (AI-assisted), branch eval-tuning (22dbeef + uncommitted). Evaluation = 25 features from fiveaichess/utilities/eval_features.py (own minus opponent, from the side to move), each with a middlegame and an endgame weight blended by the game phase from material (N/B 1, R 2, Q 4, max 24): 50 weights. gd_pst adds full piece-square tables (6 x 64 x 2 = 768 weights). Prediction sigmoid(eval_cp / 400), label sigmoid(cp / 400), binary cross-entropy (same label and loss as the value network). Data: data/shards (train 2 868 353 / val 29 289 / test 29 415). Every method starts from piece values 100/320/330/500/900, the rest 0. Decisions on train, weights with the best val kept, test reported once. Run in Claude's workspace (2 CPUs). Logs: results/eval_tuning_run1.log (gd, hc, sa, crashed in gd_pst: out of memory in the final train loss, fixed by computing it in chunks), results/eval_tuning.log (gd again + gd_pst). Numbers: results/eval_tuning.json, figure results/eval_tuning.png (gd and gd_pst only, the hc/sa curves were lost in the crash).
+
+| Evaluation | Weights | Method | Train loss | Val loss | Test loss | Loss evaluations | Time |
+|---|---|---|---|---|---|---|---|
+| Floor (perfect prediction) | - | - | - | - | 0.5630 | - | - |
+| Start weights (only piece values) | 10 | - | - | - | 0.6368 | - | - |
+| Hand-picked CombinedUtility (only scale fitted on val) | - | - | - | 0.6322 | 0.6291 | - | - |
+| Tuned, 50 weights | 50 | Gradient descent (full-batch Adam, 1500 steps, lr 10) | 0.61612 | 0.61616 | **0.6159** | 3 000 | 178 s |
+| Tuned, 50 weights | 50 | Hill climbing (steps 16-8-4-2-1 cp) | 0.61614 | 0.61625 | **0.6159** | 11 076 | 916 s |
+| Tuned, 50 weights | 50 | Simulated annealing (same budget as hc) | 0.61886 | 0.62039 | 0.6179 | 11 076 | 881 s |
+| Tuned + piece-square tables | 818 | Gradient descent (minibatch Adam, 6 epochs, batch 4096, lr 10) | 0.61287 | 0.61282 | **0.6127** | ~12 | 29 s |
+| Value network v3 (nn/value_weights.npz) | 256-64 | - | - | - | 0.5947 | - | - |
+
+Combined per weight set (shards have no move number, so each ply-based set tried): opening set scale 510 val 0.6322 test 0.6291, middlegame set scale 480 val 0.6332 test 0.6317, late set scale 310 val 0.6419 test 0.6415. Gap closed between Combined and the network (test): 50 weights 39%, + tables 48%. GD reaches its final val loss after ~500 loss evaluations (~30 s). GD and hc end on almost the same weights (largest difference queen mg 148 vs 187 cp).
+
+Tuned weights (gd, cp, middlegame / endgame): pawn 13 / 199, knight 53 / 464, bishop 40 / 512, rook -19 / 882, queen 148 / 1531, bishop pair 48 / 74, mobility per safe square N 12 / 23, B 10 / 16, R 8 / 13, Q 2 / 22, king shield 25 / -22, open files at king -40 / 2, doubled pawns 8 / -73, isolated -17 / -11, protected -5 / -2, passed pawn by rank 2-7 (endgame) -1 / -7 / 44 / 110 / 239 / 446, rook open file 45 / 22, rook half-open -2 / 59, king zone attacked (own minus opponent) -59 / 13, tempo 27 / 33.
+
+Engine: TunedUtility (fiveaichess/utilities/tuned_utility.py) gives the same value as the tuner (checked to 0.1 cp, both versions), mirrored position = opposite value, ~90-100 us per board in Claude's workspace. nn/eval_weights.json = copy of eval_weights_gd_pst.json (default of TunedUtility).
