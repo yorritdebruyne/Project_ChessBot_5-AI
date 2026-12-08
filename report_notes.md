@@ -261,3 +261,26 @@ With all positions in the cross-validation the standard error of a paired differ
 
 **Choice for the engine:** open (Yorrit). Rule and fitted Q-iteration are equal offline; the rule needs no training, fitted Q-iteration is the learned version (AI technique, criterion 2). Next: a clock match controller vs fixed time as a check that it works in real games (small gains like 5% are not measurable in 40 games, the Phase 4 lesson).
 
+## Phase 5 - Matches: the controller is worth about a doubling of the thinking time (08/12)
+
+**Why two matches:** a controller match alone gives an Elo number without a scale. So we first measured what one doubling of the time per move is worth for our engine (fixed 1 s vs fixed 2 s), then the controller against fixed time on the same clock (30+0.5, ~0.85 s per move). The clock is what makes the comparison fair: a controller only helps if the time it saves on easy moves can be spent later, which only happens with a clock.
+
+**Results (40 games each):**
+- 2 s vs 1 s per move: **+70 Elo** (95% +8 to +138). Mostly draws (26 of 40): our engine gains little from more time, as the table already showed (2x time = -7% loss).
+- Controller vs fixed time, same clock: **+70 Elo** (95% -14 to +164), while it used slightly *less* time per move (0.822 vs 0.855 s). No time losses.
+- So the controller gives about the same as thinking twice as long, without using more time. That matches the offline result (the controller plays like fixed time at ~1.8 s).
+
+**Caveat (honest):** 40 games are few. The controller match on its own is not significant (the interval includes 0, ~1.7 standard errors). It is the agreement with the offline evaluation on 20 622 positions (-5.6% loss, 6 standard errors) that makes the conclusion solid, not this match. The match mainly shows that the controller works in real games: it manages the clock correctly, never runs out of time and doesn't play worse.
+
+**Phase 5 conclusion for the report:** an RL agent that decides when to think longer (MDP after every depth, reward = move quality minus a price for time, Lab 3 approximate Q-learning + its batch version fitted Q-iteration) lowers the move loss by ~5% at equal time, worth about a doubling of the thinking time (~+70 Elo at ~1 s per move). A simple hand-written rule does as well: the useful signals (move changed, score dropped, search stable) are few and clear. The biggest lesson is about measuring: compare at equal average time, use paired differences with cross-validation by game, and check that timing data was not made on a busy machine.
+
+## Phase 5 - Where the engine stands now: ~1720 vs Stockfish (08/12)
+
+**Measurement:** current engine (v3 value network, policy network for move ordering, fitted Q-iteration think controller) vs Stockfish UCI_Elo 1800, both on a 30+0.5 clock, 80 games: 38.75% -> about **1720 Elo** (95% about 1650-1785). On 05/12 the v1 network with the new search scored ~1610 at 1 s per move. So ~+110 Elo in three days.
+
+**Why less than the self-play steps add up to (+61 v2, +98 v3, +70 controller = +229):** a match against your own older version measures the gain where the two versions differ, but they share the same blind spots (same search, same type of evaluation). Against a different engine those shared weaknesses still decide many games, so self-play gains are usually smaller against other opponents. Our numbers: +229 in self-play vs ~+110 against Stockfish, about half.
+
+**Caveats:** the setting is not exactly the same as on 05/12 (clock 30+0.5, ~0.88 s per move for us vs 1 s fixed then). Stockfish used a bit more time per move (1.03 s) than we did. UCI_Elo is calibrated at longer time controls, so the absolute number is approximate; the difference between the two measurements is more reliable than the number itself.
+
+**Open question:** as white 28.7%, as black 48.7%. Usually white scores a bit better. The difference is about 2 standard errors (40 games per colour), so it may be chance, but worth checking per opening (some of the 20 openings may be bad for us with white).
+

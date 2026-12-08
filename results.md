@@ -203,3 +203,13 @@ Rule, stable_factor 0 / 0.3 / 0.6 / 1 / 1.5 / 2: loss 0.0202 / 0.0199 / 0.0198 /
 
 Final controllers trained on all positions: Q-learning lambda 0.00003, 1.163 s (bisection not on the budget), in-sample loss 0.0208; fitted Q-iteration lambda 0.00131, 0.997 s, in-sample loss 0.0204. Weights (deeper - stop, > 0 pushes to deeper): see results/train_think.log; largest for fitted Q-iteration: depth -0.0165, bias +0.0096, legal_moves -0.0059, score_drop +0.0052; for Q-learning: elapsed +0.0176, phase -0.0165, stable_depths -0.0140, score_drop +0.0136, bias +0.0117, closeness_to_zero -0.0110, best_move_changed +0.0085.
 
+## Phase 5 - Matches with the think controller (07-08/12)
+
+Engine on branch think-controller: v3 value network + policy network (nn/policy_weights.npz), fitted Q-iteration controller from nn/think_weights_fqi.json (max_factor 3) where stated. 40 games each (20 openings x 2 colours), laptop idle, run back to back by Yorrit. Elo 95% interval from the per-game score spread (+-2 SE).
+
+| Date | Commit | Match | Settings | Result |
+|---|---|---|---|---|
+| 07/12 21:04-23:06 | think-controller | Fixed 1 s vs fixed 2 s per move (what a doubling of time is worth) | depth cap 20, no controller on either side; results/match_fixed1_vs_fixed2.log, results/match_20261207_2104.pgn | 1 s side **+3 =26 -11, 40%, -70 Elo** (95% -138 to -8) -> 2 s per move = **+70 Elo**; 1 s as white +1 =16 -3, as black +2 =10 -8; average 1.025 / 2.030 s per move, 124 plies per game |
+| 07/12 23:06-08/12 00:10 | think-controller | Fitted Q-iteration controller vs fixed time, same clock | --clock 30+0.5, controller side max_factor 3, fixed side max_factor 1; results/match_clock_fqi_vs_fixed.log, results/match_20261207_2306.pgn | controller **+16 =16 -8, 60%, +70 Elo** (95% -14 to +164); as white +7 =8 -5, as black +9 =8 -3; **average 0.822 s per move (controller) vs 0.855 s (fixed)**; 0 time losses, 0 illegal moves, 117 plies per game |
+| 08/12 08:10-10:24 | think-controller | **Current engine vs Stockfish UCI_Elo 1800** (v3 + policy + fitted Q-iteration controller) | --clock 30+0.5 for both, 80 games (20 openings, each twice per colour; Stockfish plays randomly at limited strength); results/match_20261208_0810.pgn (the Tee log was not written, numbers from the PGN) | **+20 =22 -38, 38.75%, -80 Elo -> our Elo ~1720** (95% about 1650-1785); as white +7 =9 -24 (28.7%), as black +13 =13 -14 (48.7%); average time per move ours 0.879 s, Stockfish 1.03 s; compare 05/12 (v1, new search, 1 s per move fixed): ~1610 -> **~+110 Elo** |
+
