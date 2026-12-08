@@ -3,6 +3,7 @@ import math
 import argparse
 import contextlib
 import io
+import time
 from datetime import datetime
 
 import chess
@@ -13,6 +14,7 @@ from fiveaichess.agents.minimax_agent import MinimaxAgent
 from fiveaichess.utilities.combined_utility import CombinedUtility
 from fiveaichess.utilities.nn_utility import NNUtility
 from fiveaichess.utilities.nn_policy import NNPolicy
+from fiveaichess.agents.think_controller import RuleController, load_think_controller
 
 
 """
@@ -32,6 +34,14 @@ Usage: python -m scripts.match --games 20 --sf-skill 0 --utility nn
        python -m scripts.match --games 20 --depth 20 --agent-time 1 --utility nn --policy nn/policy_weights.npz --vs-utility nn
                                                                               (with vs without policy network, same evaluation)
        python -m scripts.match --auto-elo                                    (adaptive Elo estimate)
+       python -m scripts.match --games 20 --clock 30+0.5 --utility nn --policy nn/policy_weights.npz --vs-utility nn --vs-policy nn/policy_weights.npz
+                                                                              (game clock: base 30 s + 0.5 s per move, Phase 5)
+       python -m scripts.match --games 40 --depth 20 --agent-time 1 --vs-agent-time 2 --utility nn --policy nn/policy_weights.npz --vs-utility nn --vs-policy nn/policy_weights.npz
+                                                                              (fixed 1 s vs fixed 2 s: what a doubling of time is worth)
+       python -m scripts.match --games 40 --clock 30+0.5 --utility nn --policy nn/policy_weights.npz --controller fqi --vs-utility nn --vs-policy nn/policy_weights.npz
+                                                                              (think controller vs fixed time on the same clock, Phase 5)
+With --clock both players get a clock (wtime/btime/winc/binc like a GUI), the agents have no depth cap and decide
+their own time per move; running out of time loses the game. The summary shows the average time per move per player.
 Stockfish is found via the environment variable UCI_ENGINE_PATH.
 """
 
@@ -73,10 +83,11 @@ class AgentPlayer:
         self.name = name
         self.agent = agent
 
-    def play(self, board: chess.Board) -> chess.Move:
+    def play(self, board: chess.Board, constraints: dict | None = None) -> chess.Move:
         # Hide the "info ..." lines and give the agent a copy, so it can't change the real board
+        # constraints: the clock (wtime/btime/winc/binc in ms) with --clock, otherwise none (fixed time per move)
         with contextlib.redirect_stdout(io.StringIO()):
-            return self.agent.calculate_move(board.copy())
+            return self.agent.calculate_move(board.copy(), constraints or {})
 
     def quit(self):
         pass
@@ -94,8 +105,13 @@ class UCIPlayer:
             self.engine.configure(options)
         self.limit = chess.engine.Limit(time=time_limit)
 
-    def play(self, board: chess.Board) -> chess.Move:
-        return self.engine.play(board, self.limit).move
+    def play(self, board: chess.Board, constraints: dict | None = None) -> chess.Move:
+        limit = self.limit
+        if constraints:
+            # Game clock (--clock): Stockfish divides its own time, like in a GUI
+            limit = chess.engine.Limit(white_clock=constraints['wtime'] / 1000, black_clock=constraints['btime'] / 1000,
+                                       white_inc=constraints['winc'] / 1000, black_inc=constraints['binc'] / 1000)
+        return self.engine.play(board, limit).move
 
     def set_elo(self, elo: int):
         self.engine.configure({'UCI_LimitStrength': True, 'UCI_Elo': elo})
@@ -119,27 +135,54 @@ def create_utility(name: str, weights):
     return UTILITIES[name]()
 
 
-def player_name(name: str, weights, depth: int, policy=None) -> str:
+# Think controllers (Phase 5): none = fixed time per move, rule = RuleController, fqi = trained weights of the engine
+CONTROLLERS = ('none', 'rule', 'fqi')
+
+
+def create_controller(name: str):
+    # The controller decides after every depth "play now or deeper", None = always deeper until the deadline
+    if name == 'rule':
+        return RuleController()
+    if name == 'fqi':
+        return load_think_controller()
+    return None
+
+
+def player_name(name: str, weights, depth: int, policy=None, controller: str = 'none', agent_time: float | None = None) -> str:
     # The weights file name goes into the PGN, so we know later which network played
     if name == 'nn' and weights:
         name += ' ' + os.path.splitext(os.path.basename(weights))[0]
     # Same for the policy network (Phase 4)
     if policy:
         name += ' + ' + os.path.splitext(os.path.basename(policy))[0]
+    # Same for the think controller (Phase 5)
+    if controller != 'none':
+        name += ' + ' + controller
     depth_label = f"d{depth}" if depth is not None else "iterative" # no depth cap (--auto-elo): time decides
-    return f"MinimaxAgent {name} {depth_label}"
+    # The time per move goes into the name when the two sides get a different time (otherwise the names are equal)
+    time_label = f" {agent_time:g}s" if agent_time is not None else ""
+    return f"MinimaxAgent {name} {depth_label}{time_label}"
 
 
 def create_players(args):
-    player_a = AgentPlayer(player_name(args.utility, args.weights, args.depth, args.policy),
-                           MinimaxAgent(create_utility(args.utility, args.weights), args.agent_time, depth=args.depth,
-                                        policy=NNPolicy(args.policy) if args.policy else None))
+    # With a clock the clock decides the time per move (no extra cap), otherwise --agent-time seconds per move
+    agent_time = 1e9 if args.clock else args.agent_time
+    vs_agent_time = 1e9 if args.clock else args.vs_agent_time
+    # Show the time per move in the names only when the two sides think a different time
+    show_time = not args.clock and args.vs_utility and args.vs_agent_time != args.agent_time
+    player_a = AgentPlayer(player_name(args.utility, args.weights, args.depth, args.policy, args.controller,
+                                       agent_time if show_time else None),
+                           MinimaxAgent(create_utility(args.utility, args.weights), agent_time, depth=args.depth,
+                                        policy=NNPolicy(args.policy) if args.policy else None,
+                                        controller=create_controller(args.controller), max_factor=args.max_factor))
 
     # Our agent against our agent with another utility (or another network, or with/without policy)
     if args.vs_utility:
-        player_b = AgentPlayer(player_name(args.vs_utility, args.vs_weights, args.depth, args.vs_policy),
-                               MinimaxAgent(create_utility(args.vs_utility, args.vs_weights), args.agent_time, depth=args.depth,
-                                            policy=NNPolicy(args.vs_policy) if args.vs_policy else None))
+        player_b = AgentPlayer(player_name(args.vs_utility, args.vs_weights, args.depth, args.vs_policy, args.vs_controller,
+                                           vs_agent_time if show_time else None),
+                               MinimaxAgent(create_utility(args.vs_utility, args.vs_weights), vs_agent_time, depth=args.depth,
+                                            policy=NNPolicy(args.vs_policy) if args.vs_policy else None,
+                                            controller=create_controller(args.vs_controller), max_factor=args.vs_max_factor))
         return player_a, player_b
 
     uci_engine_path = os.getenv('UCI_ENGINE_PATH')
@@ -157,10 +200,15 @@ def create_players(args):
     return player_a, player_b
 
 
-def play_game(white, black, opening: str, max_plies: int) -> chess.pgn.Game:
+def play_game(white, black, opening: str, max_plies: int, clock: tuple[float, float] | None = None,
+              time_used: dict | None = None) -> chess.pgn.Game:
     board = chess.Board()
     for move in opening.split():
         board.push_uci(move)
+
+    # Game clock (--clock): (base, increment) in seconds; remaining time per color
+    remaining = {chess.WHITE: clock[0], chess.BLACK: clock[0]} if clock else None
+    move_times = [] # seconds per played move (after the opening), stored in the PGN as %emt
 
     result = None
     while not board.is_game_over(claim_draw=True):
@@ -170,7 +218,26 @@ def play_game(white, black, opening: str, max_plies: int) -> chess.pgn.Game:
             break
 
         player = white if board.turn == chess.WHITE else black
-        move = player.play(board)
+        constraints = None
+        if clock:
+            constraints = {'wtime': int(remaining[chess.WHITE] * 1000), 'btime': int(remaining[chess.BLACK] * 1000),
+                           'winc': int(clock[1] * 1000), 'binc': int(clock[1] * 1000)}
+        move_started = time.perf_counter()
+        move = player.play(board, constraints)
+        move_time = time.perf_counter() - move_started
+        move_times.append(move_time)
+        if time_used is not None:
+            spent, moves = time_used.get(player, (0.0, 0))
+            time_used[player] = (spent + move_time, moves + 1)
+
+        # Out of time loses the game (with --clock)
+        if clock:
+            remaining[board.turn] -= move_time
+            if remaining[board.turn] <= 0:
+                print(f"{player.name} lost on time")
+                result = '0-1' if board.turn == chess.WHITE else '1-0'
+                break
+            remaining[board.turn] += clock[1]
 
         # An illegal move loses the game
         if move is None or move not in board.legal_moves:
@@ -187,6 +254,12 @@ def play_game(white, black, opening: str, max_plies: int) -> chess.pgn.Game:
     game.headers['White'] = white.name
     game.headers['Black'] = black.name
     game.headers['Result'] = result
+    if clock:
+        game.headers['TimeControl'] = f"{clock[0]:g}+{clock[1]:g}"
+    # Time per move in the PGN (%emt), so we can see later where an agent thought longer (Phase 5)
+    nodes = list(game.mainline())[len(opening.split()):]
+    for node, move_time in zip(nodes, move_times):
+        node.set_emt(move_time)
     return game
 
 
@@ -202,6 +275,7 @@ def elo_difference(score: float) -> float:
 def play_match(args):
     player_a, player_b = create_players(args)
     wins = draws = losses = 0
+    time_used = {} # player -> (seconds, moves), to check the average time per move
 
     os.makedirs(RESULTS_DIR, exist_ok=True)
     pgn_path = os.path.join(RESULTS_DIR, f"match_{datetime.now():%Y%m%d_%H%M}.pgn")
@@ -213,7 +287,7 @@ def play_match(args):
             a_is_white = i % 2 == 0
             white, black = (player_a, player_b) if a_is_white else (player_b, player_a)
 
-            game = play_game(white, black, opening, args.max_plies)
+            game = play_game(white, black, opening, args.max_plies, args.clock, time_used)
             result = game.headers['Result']
 
             # Count the result from player A's point of view
@@ -238,6 +312,11 @@ def play_match(args):
     print('-' * 50)
     print(f"{player_a.name} vs {player_b.name}: +{wins} ={draws} -{losses}  score {100 * score:.0f}%")
     print(f"Elo difference: {elo_difference(score):+.0f}  (only reliable with many games)")
+    if args.clock:
+        print(f"Clock {args.clock[0]:g}+{args.clock[1]:g} s")
+    for label, player in (('A', player_a), ('B', player_b)):
+        spent, moves = time_used.get(player, (0.0, 0))
+        print(f"Average time per move {label} {player.name}: {spent / max(moves, 1):.3f} s ({moves} moves)")
     print(f"Games saved in {pgn_path}")
 
 
@@ -428,6 +507,7 @@ if __name__ == '__main__':
         help='maximum search depth (default: 3 for regular matches; no cap with --auto-elo)',
     )
     parser.add_argument('--agent-time', type=float, default=5.0, help='seconds per move for our agent')
+    parser.add_argument('--vs-agent-time', type=float, default=None, help='seconds per move for the --vs-utility agent (default: same as --agent-time)')
     parser.add_argument('--sf-skill', type=int, default=0, help='Stockfish Skill Level (0-20)')
     parser.add_argument('--sf-elo', type=int, default=None,
                         help='fixed Stockfish UCI_Elo; starting point with --auto-elo')
@@ -441,13 +521,36 @@ if __name__ == '__main__':
     parser.add_argument('--vs-weights', default=None, help='weights file for --vs-utility nn (default nn/value_weights.npz, the active network)')
     parser.add_argument('--policy', default=None, help='policy weights file for our agent (default: handcrafted move order)')
     parser.add_argument('--vs-policy', default=None, help='policy weights file for the --vs-utility agent (default: handcrafted move order)')
+    parser.add_argument('--clock', default=None,
+                        help='game clock "base+increment" in seconds, e.g. 30+0.5 (default: fixed time per move)')
+    parser.add_argument('--controller', choices=CONTROLLERS, default='none',
+                        help='think controller of our agent: none = fixed time, rule, fqi = trained (Phase 5)')
+    parser.add_argument('--vs-controller', choices=CONTROLLERS, default='none', help='same for the --vs-utility agent')
+    parser.add_argument('--max-factor', type=float, default=None,
+                        help='our agent may think up to this factor x its normal budget (default: 3 with a controller, 1 without)')
+    parser.add_argument('--vs-max-factor', type=float, default=None, help='same for the --vs-utility agent')
     parser.add_argument('--auto-elo', action='store_true',
                         help='adapt Stockfish Elo to estimate our rating (default: NN, 300 games)')
     args = parser.parse_args()
 
     if args.games is None:
         args.games = 300 if args.auto_elo else 20
-    if args.depth is None and not args.auto_elo:
+    if args.vs_agent_time is None:
+        args.vs_agent_time = args.agent_time
+    # A controller can only think longer with a maximum above the budget: 3 = what the controller was trained with
+    if args.max_factor is None:
+        args.max_factor = 3.0 if args.controller != 'none' else 1.0
+    if args.vs_max_factor is None:
+        args.vs_max_factor = 3.0 if args.vs_controller != 'none' else 1.0
+    if args.clock:
+        try:
+            base, increment = args.clock.split('+')
+            args.clock = (float(base), float(increment))
+        except ValueError:
+            parser.error('--clock must look like 30+0.5')
+        if args.auto_elo:
+            parser.error('--clock cannot be combined with --auto-elo')
+    if args.depth is None and not args.auto_elo and not args.clock:
         args.depth = 3
     if args.utility is None:
         args.utility = 'nn' if args.auto_elo else 'combined'

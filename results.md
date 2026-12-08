@@ -116,3 +116,100 @@ Same test positions for all networks (scripts/eval_value.py, AI-assisted; same l
 |---|---|---|---|---|
 | 06/12 | policy-net (after merge 4386ad7, Phase 4 changes not yet committed) | compare_orderings depth 4, handcrafted vs tiebreak (= MinimaxAgent(policy=NNPolicy()) since 06/12), run by Yorrit | v3 (nn/value_weights.npz), policy full head (nn/policy_weights.npz), data/ordering_positions.txt (115 game positions) | handcrafted 3 123 017 nodes; tiebreak 3 040 890 (**-2.6%**, fewer in 75 / more in 39 positions); 335 s / 313 s |
 
+
+## Phase 5 - Time model, think-controller hook, clock matches (06/12)
+
+| Date | Commit | Test | Settings | Result |
+|---|---|---|---|---|
+| 06/12 | think-controller (before commit) | Default settings play exactly as before: old vs new calculate_move (budget + maximum, should_continue hook, controller=None, max_factor=1.0), checked by Claude | 10 bench positions + first 20 of data/ordering_positions.txt, with and without policy = 60 searches, v3 + policy full head, fixed depth 3 and 4 | **60/60 identical at depth 3 and at depth 4** (best move, total nodes, and per depth move/score/nodes); nodes 326 479 = 326 479 (depth 3), 1 750 441 = 1 750 441 (depth 4); deadline identical for 14 time settings (no clock, movetime, wtime/btime with and without increment/movestogo, time_limit_move 1 and 15 s) |
+| 06/12 | think-controller (before commit) | Hook works with a test controller (stop when the best move is the same for 3 depths), checked by Claude | max_factor 3 with clock 30+0.5 / 2 without clock / movetime 0.5 s | controller called after every finished depth with (elapsed, budget, maximum) = (.., 1.0, 3.0) / (.., 1.0, 2.0) / (.., 0.5, 0.5); search stopped at maximum 3.03 s / 2.01 s / 0.55 s; time per depth stored (example: depth 3 0.21 s, depth 4 1.57 s) |
+| 06/12 | think-controller | compare_orderings on the laptop with the new calculate_move (run by Yorrit) | depth 3, 10 bench positions, v3 + policy full head | check OK (handcrafted and tiebreak variants match MinimaxAgent); handcrafted 45 055 nodes, tiebreak 45 810 (+1.7%), replace 46 233 (+2.6%), replace_keepchecks 45 810 (+1.7%), root 46 556 (+3.3%); 3 s each -> engine runs unchanged on the laptop (bench positions are tactical, see Phase 4: not used for conclusions about the order) |
+| 06/12 | think-controller (before commit) | match.py --clock smoke test (Claude's test machine, not the laptop) | --clock 10+0.2 vs Stockfish UCI_Elo 1800 (Stockfish on the same clock), 2 games | runs, no time losses; average time per move ours 0.332 s, Stockfish 0.365 s; %emt per move in the PGN |
+| 06/12 | think-controller (before commit) | build_think_table.py test (Claude's test machine, not the laptop) | 4 positions, cap 2 s, Stockfish depth 14 | 20 504 candidate positions in results/match_*.pgn (train 15 056 / val 2 093 / test 3 355, split by game); ~2.3 s per position (search 2.0 s + Stockfish 0.2-0.4 s); deepest finished depth: d3 1, d4 3 -> time per position on the laptop still to measure |
+| 06/12 | think-controller | Clock smoke test on the laptop (run by Yorrit) | --clock 30+0.5, v3 + policy, no depth cap, vs Stockfish UCI_Elo 1800 on the same clock, 4 games | +2 =1 -1 (62%), no time losses; **average time per move ours 0.872 s** (191 moves), Stockfish 1.073 s (190 moves); results/match_20261206_1132.pgn, results/match_clock_smoke.log |
+| 06/12 | think-controller | build_think_table.py on the laptop (run by Yorrit, still running) | all 20 678 positions of results/match_*.pgn (train 15 138 / val 2 185 / test 3 355), cap 4 s, Stockfish depth 14, random order | **4.16 s per position** (~870 per hour; all 20 678 would take ~24 h, not needed); snapshot at 14:28: 2 454 positions (train 1 818 / val 246 / test 390); results/build_think_table.log |
+| 06-07/12 | think-controller | build_think_table.py finished on the laptop (run by Yorrit) | same settings; stopped with Ctrl+C at 7 348 positions (06/12 evening, travel), resumed with the same command (skips finished positions) | **all 20 678 positions done** 07/12 13:45; second part 13 330 positions in 923.8 min (4.16 s per position); no broken lines, no duplicates; deepest finished depth (second part): d3 689, d4 6 151, d5 3 740, d6 2 087, d7 528, d8+ 135 |
+| 06-07/12 | think-controller | Laptop load check on the table (Claude): nodes/s per row in file order, rolling median over 51 rows vs normal speed (75th percentile of the medians) | positions were shuffled before the run, so a slow stretch of rows = busy laptop, not harder positions | normal ~14 800-15 100 nodes/s; slow stretches 06/12 ~14:30-15:05 (40-65% speed), ~16:00-16:15 and ~16:40-17:15 (70-80%): **1 929 rows below 0.85x normal** (moves and Stockfish scores fine, times too long) |
+| 07/12 | think-controller | Redo of the busy-laptop rows (run by Yorrit) | busy rows moved to data/think_table_busy.jsonl, full backup data/think_table_full.jsonl, same build command | **1 929 positions in 133.7 min** (14 400 nodes/s median, 0 rows below 0.85x); final table 20 678 rows, 56 borderline rows left out by the filter -> **20 622 positions from 281 games** (train 15 098 / val 2 180 / test 3 344) |
+
+## Phase 5 - What the table says before training (snapshot 2 454 positions, 06/12)
+
+Analysis by Claude on the snapshot of data/think_table.jsonl. Loss = expected-score loss vs Stockfish depth 14 (sigmoid(cp/400)), ACPL = centipawn loss (capped at 1000 per move).
+
+**Correction (07/12):** the average depths in this table are wrong: the K+Q vs K row (12 711 depths) added ~5 to every average. scripts/analyze_think_table.py keeps at most 30 depths per row; on the same snapshot the averages are 2.8-4.6 (see the full-table section below). The other numbers are not affected.
+
+| Question | Result |
+|---|---|
+| Deepest finished depth within 4 s | d3 125, d4 1 167, d5 679, d6 378, d7 85, d8+ 20 (one K+Q vs K position runs to depth 12 711: every move is an immediate draw, the search is trivial) |
+| Median time until depth 3 / 4 / 5 / 6 finishes | 0.17 / 0.85 / 1.29 / 2.00 s |
+| Positions where every depth gives the same move | 33.9% |
+| Fixed time per move B = 0.25 / 0.5 / 1 / 2 / 4 s | loss 0.0253 / 0.0233 / 0.0223 / 0.0211 / 0.0195; ACPL 88.7 / 84.6 / 82.1 / 78.0 / 73.3; average depth 3.2 / 4.0 / 5.1 / 6.9 / 9.8 |
+| 1 s vs 3 s for every move | 3 s better in 13.5% of positions, worse in 11.4%, same move in 75.1%; mean gain 0.0023 (std per position 0.037) |
+| Oracle (knows Stockfish's losses, may think up to 3x B, B = 1 s) | loss 0.0117 / ACPL 49.8 (-48% vs fixed) with only 0.17 s on average: optimistic ceiling, it also profits from lucky shallow moves no controller can know |
+| Stability oracle (knows which positions never change their move: those stop at depth 3, the others get 1.43 s, max 3 s, average 1 s) | loss 0.0219 vs 0.0223 fixed (-2%) |
+| Measurable? | std of the per-position difference 1 s vs 3 s = 0.037 -> on 390 test positions the standard error is ~0.0019, as big as the whole gain of 3x more time -> evaluate with k-fold cross-validation by game on all positions instead of one small test set |
+
+## Phase 5 - Controllers in the engine (06/12)
+
+| Date | Commit | Test | Settings | Result |
+|---|---|---|---|---|
+| 06/12 | think-controller (think_controller.py not yet committed) | get_features, RuleController and ApproximateQController in MinimaxAgent, checked by Claude (test machine) | Position r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4, v3 + policy, budget 1 s, max_factor 3 (fixed: max_factor 1) | Fixed time: depth 3 in 1.01 s (depth 4 aborted). RuleController: depth 4 in 1.27 s (best move changed at depth 3 -> deeper, stable after depth 4 and depth 5 wouldn't fit before 3 s -> stop). ApproximateQController with all weights 0: stops after depth 3 in 0.17 s (Q equal). Features match the documented example (stable_depths 0.4, score_change 0.013, closeness_to_zero 0.97), sign correct with black to move, mate score gives closeness_to_zero 0 without overflow |
+| 07/12 | think-controller (before commit) | Fitted Q-iteration controller in the engine (chess_engine.py: controller=load_think_controller(), max_factor=3.0), checked by Claude (test machine) | 10 random positions of the think table, v3 + policy, budget 1 s | weights loaded = nn/think_weights_fqi.json; fixed time: average 1.03 s (max 1.07), depths 3-5; fqi: **average 0.67 s** (max 2.51 s), stops after depth 3 in stable positions (0.1-0.3 s), goes to depth 6 once; UCI test 30+0.5 after 1.e4 e5: depth 4, bestmove g1f3 |
+| 07/12 | think-controller (before commit) | match.py --controller / --vs-agent-time smoke tests (test machine, short games, not for conclusions) | 2 games fixed 0.2 s vs fixed 0.4 s (max 40 plies); 2 games --clock 10+0.1 fqi vs fixed (max 60 plies) | runs; average time per move 0.215 / 0.421 s; on the clock fqi 0.387 s vs fixed 0.289 s per move (same clock, the controller spends time it saved), no time losses |
+
+## Phase 5 - Table analysis on the full table (07/12)
+
+scripts/analyze_think_table.py (AI-assisted) on data/think_table.jsonl, 20 622 positions (busy-laptop rows left out, max 30 depths per row), budget 1 s, maximum 3 s. Log: results/analyze_think_table.log.
+
+| Question | Result |
+|---|---|
+| Deepest finished depth within 4 s | d3 1 055, d4 9 648, d5 5 768, d6 3 156, d7 799, d8 141, d9 35, d10 6, d11 13, d30 1 |
+| Median time until depth 3 / 4 / 5 / 6 / 7 finishes (positions that reach it) | 0.17 / 0.84 / 1.26 / 2.02 / 2.43 s |
+| Share of all positions where depth 4 / 5 / 6 finishes by 1 / 2 / 3 / 4 s | d4 52 / 77 / 89 / 95%; d5 20 / 33 / 41 / 48%; d6 4 / 10 / 15 / 20% |
+| Positions where every depth gives the same move | 33.1% |
+| Fixed time per move B = 0.25 / 0.5 / 1 / 2 / 4 s | loss 0.0259 / 0.0232 / 0.0215 / 0.0200 / 0.0188; ACPL 90.7 / 84.0 / 79.4 / 74.9 / 70.9; average depth 2.91 / 3.38 / 3.76 / 4.23 / 4.69 |
+| 3 s vs 1 s for every move | 3 s better in 14.3%, worse in 11.4%, same move 73.6%; mean loss difference -0.0021 +- 0.0003 (SE) |
+| Oracle (knows the losses, max 3 s) | loss 0.0108, ACPL 48.5, 0.19 s on average (-50% vs fixed 1 s) |
+| Stability oracle (stable positions stop at depth 3, the others 1.42 s, max 3 s, average 1 s) | loss 0.0206 (-4% vs fixed 1 s) |
+| Measurability | std of the per-position difference (3 s vs 1 s) 0.0361 -> SE 0.0006 on the test split (3 344), **0.0003 on all positions** (cross-validation) |
+
+## Phase 5 - Offline training and evaluation of the think controller (07/12)
+
+scripts/train_think.py (AI-assisted), same 20 622 positions, budget 1 s, maximum 3 s, 5-fold cross-validation by game (rule knob, lambda and Q-weights chosen on 4 folds, tested on the 5th). Q-learning (Lab 3 update): 60 epochs, alpha 0.01 / (1 + epoch), epsilon 0.3 / (1 + epoch); fitted Q-iteration: same linear Q-function, least squares, 20 iterations, ridge 1e-3. 16.6 min on the laptop. Logs: results/train_think.log, results/think_training.json, figure results/think_training.png, weights nn/think_weights_q.json and nn/think_weights_fqi.json.
+
+| Method | Knob (per fold) | Loss | ACPL | Avg time | Avg depth | vs fixed 1 s (paired, +- SE) | Better / worse than fixed |
+|---|---|---|---|---|---|---|---|
+| Fixed 1 s | - | 0.0215 | 79.4 | 1.000 s | 3.76 | - | - |
+| Oracle (max 3 s) | - | 0.0108 | 48.5 | 0.188 s | 1.80 | -0.0107 +- 0.0003 | 29.9% / 0.0% |
+| **Rule (5b)** | stable_factor 0.001 (all folds) | **0.0202** | 76.7 | 1.009 s | 3.82 | **-0.0012 +- 0.0002** | 10.5% / 9.1% |
+| Q-learning (5c, Lab 3 update) | lambda 0.00001-0.00066 | 0.0208 | 77.1 | 1.058 s | 3.62 | -0.0007 +- 0.0002 | 9.6% / 8.4% |
+| **Fitted Q-iteration (5c, batch)** | lambda 0.00126-0.00140 | **0.0204** | 76.2 | 0.994 s | 3.89 | **-0.0011 +- 0.0002** | 9.0% / 7.3% |
+
+Learned vs rule (paired): Q-learning +0.0006 +- 0.0002 (worse), fitted Q-iteration +0.0002 +- 0.0002 (equal).
+
+Trade-off curves (cross-validated for q/fqi, all positions for the rule):
+
+| Lambda | Q-learning loss / time | Fitted Q-iteration loss / time |
+|---|---|---|
+| 0 | 0.0206 / 1.284 s | 0.0197 / 2.311 s |
+| 0.0003 | 0.0207 / 0.986 s | 0.0199 / 2.014 s |
+| 0.001 | 0.0208 / 0.902 s | 0.0201 / 1.304 s |
+| 0.002 | 0.0212 / 0.839 s | 0.0212 / 0.603 s |
+| 0.003 | 0.0214 / 0.774 s | 0.0217 / 0.387 s |
+| 0.005 | 0.0220 / 0.394 s | 0.0222 / 0.278 s |
+| 0.01 | 0.0224 / 0.253 s | 0.0225 / 0.238 s |
+
+Rule, stable_factor 0 / 0.3 / 0.6 / 1 / 1.5 / 2: loss 0.0202 / 0.0199 / 0.0198 / 0.0198 / 0.0198 / 0.0198 at 1.009 / 1.225 / 1.376 / 1.415 / 1.419 / 1.419 s (the rule never uses more than ~1.42 s on average).
+
+Final controllers trained on all positions: Q-learning lambda 0.00003, 1.163 s (bisection not on the budget), in-sample loss 0.0208; fitted Q-iteration lambda 0.00131, 0.997 s, in-sample loss 0.0204. Weights (deeper - stop, > 0 pushes to deeper): see results/train_think.log; largest for fitted Q-iteration: depth -0.0165, bias +0.0096, legal_moves -0.0059, score_drop +0.0052; for Q-learning: elapsed +0.0176, phase -0.0165, stable_depths -0.0140, score_drop +0.0136, bias +0.0117, closeness_to_zero -0.0110, best_move_changed +0.0085.
+
+## Phase 5 - Matches with the think controller (07-08/12)
+
+Engine on branch think-controller: v3 value network + policy network (nn/policy_weights.npz), fitted Q-iteration controller from nn/think_weights_fqi.json (max_factor 3) where stated. 40 games each (20 openings x 2 colours), laptop idle, run back to back by Yorrit. Elo 95% interval from the per-game score spread (+-2 SE).
+
+| Date | Commit | Match | Settings | Result |
+|---|---|---|---|---|
+| 07/12 21:04-23:06 | think-controller | Fixed 1 s vs fixed 2 s per move (what a doubling of time is worth) | depth cap 20, no controller on either side; results/match_fixed1_vs_fixed2.log, results/match_20261207_2104.pgn | 1 s side **+3 =26 -11, 40%, -70 Elo** (95% -138 to -8) -> 2 s per move = **+70 Elo**; 1 s as white +1 =16 -3, as black +2 =10 -8; average 1.025 / 2.030 s per move, 124 plies per game |
+| 07/12 23:06-08/12 00:10 | think-controller | Fitted Q-iteration controller vs fixed time, same clock | --clock 30+0.5, controller side max_factor 3, fixed side max_factor 1; results/match_clock_fqi_vs_fixed.log, results/match_20261207_2306.pgn | controller **+16 =16 -8, 60%, +70 Elo** (95% -14 to +164); as white +7 =8 -5, as black +9 =8 -3; **average 0.822 s per move (controller) vs 0.855 s (fixed)**; 0 time losses, 0 illegal moves, 117 plies per game |
+| 08/12 08:10-10:24 | think-controller | **Current engine vs Stockfish UCI_Elo 1800** (v3 + policy + fitted Q-iteration controller) | --clock 30+0.5 for both, 80 games (20 openings, each twice per colour; Stockfish plays randomly at limited strength); results/match_20261208_0810.pgn (the Tee log was not written, numbers from the PGN) | **+20 =22 -38, 38.75%, -80 Elo -> our Elo ~1720** (95% about 1650-1785); as white +7 =9 -24 (28.7%), as black +13 =13 -14 (48.7%); average time per move ours 0.879 s, Stockfish 1.03 s; compare 05/12 (v1, new search, 1 s per move fixed): ~1610 -> **~+110 Elo** |
+

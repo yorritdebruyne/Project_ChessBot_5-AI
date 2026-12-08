@@ -1,0 +1,55 @@
+{
+ "method": "q",
+ "budget": 1.0,
+ "max_factor": 3.0,
+ "lambda": 2.9262309117846485e-05,
+ "min_depth": 3,
+ "features": [
+  "bias",
+  "best_move_changed",
+  "stable_depths",
+  "score_change",
+  "score_drop",
+  "closeness_to_zero",
+  "elapsed",
+  "next_depth_time",
+  "next_fits",
+  "depth",
+  "legal_moves",
+  "in_check",
+  "phase"
+ ],
+ "weights": {
+  "stop": {
+   "bias": -0.013344592396662629,
+   "best_move_changed": -0.011743171015811156,
+   "stable_depths": 0.002219466023658416,
+   "score_change": 0.001982604938836884,
+   "score_drop": -0.013618300732521108,
+   "closeness_to_zero": -0.012191384717541486,
+   "elapsed": -0.012978958775837589,
+   "next_depth_time": -0.004202951117150707,
+   "next_fits": 0.0018055880164122406,
+   "depth": -0.0027875619146532807,
+   "legal_moves": -0.003520063535051792,
+   "in_check": 0.00040644017703117275,
+   "phase": 0.008751372342405523
+  },
+  "deeper": {
+   "bias": -0.001663148328931826,
+   "best_move_changed": -0.0032326682644965117,
+   "stable_depths": -0.01174415325320465,
+   "score_change": -0.001721724871288287,
+   "score_drop": -3.3252205713030004e-05,
+   "closeness_to_zero": -0.023143736573033247,
+   "elapsed": 0.004609692968726017,
+   "next_depth_time": 0.0012213024174475985,
+   "next_fits": 0.001210454432075048,
+   "depth": -0.004145850282923537,
+   "legal_moves": -0.0024341255466654617,
+   "in_check": 0.0032534221829116014,
+   "phase": -0.00778770581157004
+  }
+ },
+ "table_positions": 20622
+}
