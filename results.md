@@ -260,3 +260,18 @@ Combined per weight set (shards have no move number, so each ply-based set tried
 Tuned weights (gd, cp, middlegame / endgame): pawn 13 / 199, knight 53 / 464, bishop 40 / 512, rook -19 / 882, queen 148 / 1531, bishop pair 48 / 74, mobility per safe square N 12 / 23, B 10 / 16, R 8 / 13, Q 2 / 22, king shield 25 / -22, open files at king -40 / 2, doubled pawns 8 / -73, isolated -17 / -11, protected -5 / -2, passed pawn by rank 2-7 (endgame) -1 / -7 / 44 / 110 / 239 / 446, rook open file 45 / 22, rook half-open -2 / 59, king zone attacked (own minus opponent) -59 / 13, tempo 27 / 33.
 
 Engine: TunedUtility (fiveaichess/utilities/tuned_utility.py) gives the same value as the tuner (checked to 0.1 cp, both versions), mirrored position = opposite value, ~90-100 us per board in Claude's workspace. nn/eval_weights.json = copy of eval_weights_gd_pst.json (default of TunedUtility).
+
+
+## Policy labels: how many positions have several Stockfish variations (08/12)
+
+Scan of the first 1 000 000 lines of datasets/lichess_db_eval.jsonl.zst (zstdcat | head, before the quiet filter), 9 s. Per position the evaluation with the highest depth (the one build_dataset_lichess.py uses, it takes only pvs[0]).
+
+| Measure | Value |
+|---|---|
+| Deepest evaluation with 1 / 2 / 3 / 4 / 5 variations | 56.4% / 9.2% / 16.9% / 2.9% / 14.6% (more than 5: 0.1%) |
+| Deepest evaluation has more than 1 variation | 43.6% |
+| Any evaluation of the position (also shallower ones) has more than 1 variation | 72.6% |
+| Score gap best move vs 2nd move (cp, when both are cp) | median 15, p25 4, p75 52 |
+| 2nd move within 20 cp / within 50 cp of the best | 57.1% / 74.7% |
+| Depth of the deepest evaluation | median 28 |
+\r\n

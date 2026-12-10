@@ -333,8 +333,22 @@ With all positions in the cross-validation the standard error of a paired differ
 - Simulated annealing with the same budget is worse (0.6179). On a convex problem accepting worse steps only costs time: there is no local optimum to escape, so the random worse steps early on (start temperature: half of the worse steps accepted) must be undone later.
 - With 818 weights (piece-square tables) local search is no longer practical (each weight one at a time over 2.9M positions), gradient descent does it in 6 epochs of minibatches. So: local search (L3) works for a few weights and gives the same answer, gradients (L4) scale.
 
-**What the tuning learned (readable, like the E4 heatmap for the network):** passed pawns are worth much more the further they are (endgame +44 cp on rank 4 up to +446 on rank 7), the pawn shield helps in the middlegame (+25) but not in the endgame (-22, the king must be active), open files at the own king cost 40 cp in the middlegame, bishop pair +48 / +74, being on move +27 / +33, rooks on open files +45 in the middlegame, doubled pawns -73 in the endgame.
+**What the tuning learned (readable, like the planned E4 heatmap for the network):** passed pawns are worth much more the further they are (endgame +44 cp on rank 4 up to +446 on rank 7), the pawn shield helps in the middlegame (+25) but not in the endgame (-22, the king must be active), open files at the own king cost 40 cp in the middlegame, bishop pair +48 / +74, being on move +27 / +33, rooks on open files +45 in the middlegame, doubled pawns -73 in the endgame.
 
 **Caveat (honest):** the middlegame piece values are very small (pawn 13, rook -19 cp) and the endgame values very large (queen 1531). The phase itself is computed from the same pieces, so piece value and phase are mixed up in a linear model (correlated features). The blend at a typical phase is still sensible (pawn ~106 cp at phase 12). Also, 11.7% of the labels are mates (0 or 1), which a static evaluation can't predict.
 
 **Next:** matches with the same search (tuned vs hand-picked Combined, tuned vs network): does a lower loss give more Elo? The engine keeps NNUtility, TunedUtility is the baseline for the report and Plan B.
+
+
+## Policy labels: the "one best move" label is often too strict (08/12)
+
+**Why:** idea from Max (Stockfish labels for value + policy, the policy picks among the best ~5 moves). Value and policy are already trained on Stockfish labels (Lichess eval DB), but the policy label is only the first variation (pvs[0]). The database often stores more variations with their score, so we checked how often and how close they are.
+
+**Result (first 1M positions):** 44% of the positions have 2 or more variations in the deepest evaluation (73% in some evaluation). When there is a 2nd move, it is within 20 cp of the best in 57% of the cases (median gap 15 cp): practically just as good.
+
+**What that means:** the policy is trained as if only one move is right, so it is punished for choosing an almost equal move, and its top-1 of 22% underestimates how often it picks a good move. A soft label (probability over the top-k moves, e.g. softmax of their cp / T) would fit the data better. This needs no new Stockfish runs, only rebuilding the shards with the extra variations.
+
+**On "only search the policy's top 5" (hard pruning):** our policy has the best move in its top 3 only 46% of the time (legal moves, test set), so pruning to the top 5 would remove the best move in a large share of positions and hurt tactics. A safer version is a reduction instead of pruning (E3: low-policy moves 1 ply shallower, re-searched when they look good). For the report as a designed idea with this number as the reason.
+
+**Caveat:** first 1M lines of the file only, before the quiet filter (the shards keep quiet positions only).
+\r\n
