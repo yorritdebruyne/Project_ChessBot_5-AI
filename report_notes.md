@@ -351,4 +351,45 @@ With all positions in the cross-validation the standard error of a paired differ
 **On "only search the policy's top 5" (hard pruning):** our policy has the best move in its top 3 only 46% of the time (legal moves, test set), so pruning to the top 5 would remove the best move in a large share of positions and hurt tactics. A safer version is a reduction instead of pruning (E3: low-policy moves 1 ply shallower, re-searched when they look good). For the report as a designed idea with this number as the reason.
 
 **Caveat:** first 1M lines of the file only, before the quiet filter (the shards keep quiet positions only).
+
+
+## Phase 6 - The tuned evaluation wins clearly against the hand-picked one (10/12)
+
+**Result (40 games, same search, 1 s/move):** tuned evaluation (piece-square version) vs hand-picked CombinedUtility +35 =4 -1, 92.5%, **about +436 Elo** (95% roughly +310 to +830). Same thinking time on both sides (1.04 s per move), so the gain is the evaluation, not speed.
+
+**Why so large:**
+- The hand-picked weights mix scales (material in pawns, mobility as a raw move count x0.5, king safety as a count) and switch on the move number, which says little about the position. The tuned weights are all in centipawns and blend by the material on the board.
+- The tuned evaluation knows things Combined doesn't have at all: passed pawns by rank, pawn structure, rooks on open files, piece-square tables for every piece, the king going forward in the endgame. Combined has no endgame knowledge, which fits the earlier observation that Combined games drag on (125.5 plies vs Stockfish skill 0); here the games are 74.7 plies on average.
+- The offline loss already showed it (test 0.6291 -> 0.6127), the match shows that a lower loss also means stronger play.
+
+**For the report:** Elo ladder with the same search: hand-picked Combined -> tuned handcrafted +436 -> network (match B still to do). Together with the method comparison (GD = hill climbing on a convex loss, annealing worse, only gradients scale to 818 weights) this is the Phase 6 story. Caveat: 40 games, and at 92.5% the margin is wide, the direction is certain (only 1 loss).
+
+
+## Blunder 13. Nb5: horizon effect, and the think controller stops too early with long time (12/12)
+
+**What:** in a game vs full-strength Stockfish 19 (En Croissant, Maarten) our engine played 13. Nb5?? (-0.6 -> -4.2, best h3), after which Bxh2+ Kh1 Qh6 gives a mate on the h-file. Maarten saw a similar strange knight move with black.
+
+**Why (two causes):**
+- **Horizon effect, odd-even.** Up to depth 4 the best move switches between two knight moves: Nxd5 (odd depths, grabs a pawn) and Nb5 (even depths, attacks the queen on d6). The refutation (a king attack with checks on the h-file) lies deeper. From depth 5 the engine drops Nb5. So the "knight problem" is a knight move that wins something within the horizon while the counterattack falls behind it, not a bug in the knight itself.
+- **The think controller stops after depth 4 even with 15 s budget (1.7 s used).** It was trained only on positions searched with a 1 s budget, where depth 4 is the normal end, so it learned "stop at depth 4" and does not generalise to longer budgets (features like depth are absolute). On the 30+0.5 clock (budget ~1.15 s, close to training) this costs nothing, but in a GUI with long time it throws the extra time away.
+
+**Fixes (ideas, not done):** search: check extension and checks in the first quiescence ply (Maarten), so a king attack made of checks is seen earlier. Controller: never stop before a minimum share of the budget (e.g. 50%), or retrain with several budgets.
+
+**Caveat:** one position, searched in Claude's workspace (other speed than the laptop: depth 5 at 3.8 s there).
+
+
+## Second blunder 14...Ng4: same pattern, the controller is the main cause in GUI games (13/12)
+
+Engine as black vs Stockfish 19 played 14...Ng4?? (+1.30 -> +7.24), a knight sacrifice for an attack on the king that does not work. Same pattern as 13. Nb5: at depth 2-3 the knight move looks best (the refutation is behind the horizon), from depth 4 (1.2 s in Claude's workspace) the engine plays Re8 instead. The full engine stopped after depth 3 and **0.3 s of a 15 s budget**: the think controller saw the same best move at depth 2 and 3 ("stable") and stopped. Trained only with a 1 s budget, it doesn't use longer budgets. So in both games the blunder disappears with 1-2 s of plain fixed-time search: with long GUI time the controller is the main cause, the horizon effect the underlying one.
+
+For the report: a learned component that is fine inside its training distribution (1 s budget, +70 Elo on the clock) can fail outside it (long budgets). Fix: a minimum share of the budget before the controller may stop, or training with several budgets.
+
+
+## Think controller fix: use long budgets (14/12)
+
+**Change:** the controller may only stop once less than 1 s of the budget is left (TRAINED_BUDGET = 1.0, the budget it was trained with). Why: with 15 s per move it stopped after 0.3-1.7 s, which caused the blunders 13. Nb5 and 14...Ng4. With a 1 s budget the rule never applies, so the controller behaves exactly as when it was trained and measured (+70 Elo on 30+0.5, the ~1720 vs Stockfish 1800 stay valid).
+
+**Result:** with 15 s both blunders are gone: Qxd5 (-0.80, close to the best h3 -0.52) instead of Nb5 (-3.77), and c3 (+1.75, close to the best Re8 +1.43) instead of Ng4 (+4.68).
+
+**Still open:** at short time (1 s) the search still reaches only depth 3-4 and plays the knight moves: that is the horizon effect, which Maarten is fixing in the search (check extension, checks in quiescence). Measure the two changes separately. Clock check (30+0.5) still to run to confirm nothing changed there.
 \r\n

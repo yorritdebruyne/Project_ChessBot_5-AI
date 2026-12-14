@@ -274,4 +274,47 @@ Scan of the first 1 000 000 lines of datasets/lichess_db_eval.jsonl.zst (zstdcat
 | Score gap best move vs 2nd move (cp, when both are cp) | median 15, p25 4, p75 52 |
 | 2nd move within 20 cp / within 50 cp of the best | 57.1% / 74.7% |
 | Depth of the deepest evaluation | median 28 |
+
+
+## Phase 6 - Match: tuned evaluation vs hand-picked Combined, same search (10/12)
+
+Branch eval-tuning (26d9ec2). Both sides MinimaxAgent with the new search, 1 s/move, depth cap 20, no policy, no controller, 20 openings x 2 colours. A = TunedUtility with nn/eval_weights.json (= gd_pst, 818 weights), B = CombinedUtility. Laptop on the charger, run 11:45-~13:15. results/match_tuned_vs_combined.log, results/match_20261210_1145.pgn.
+
+| Match (40 games) | Result | Score | Elo diff (95%) | Avg time per move A / B | Avg game length |
+|---|---|---|---|---|---|
+| **Tuned (gd_pst) vs Combined** | **+35 =4 -1** | **92.5%** | **+436 (about +310 to +830)** | 1.041 s / 1.046 s (1 501 / 1 485 moves) | 74.7 plies |
+
+Tuned as white +17 =3 -0, as black +18 =1 -1. 95% margin from +-2 SE on the per-game scores (SE 0.033); at a score this high the upper bound is very wide. Match B (tuned vs network) still to do.
+
+
+## Blunder 13. Nb5 vs Stockfish 19 (Maarten, En Croissant, 11-12/12)
+
+Game Maarten (engine white vs Stockfish 19 full strength, 0-1 in 17 moves). Stockfish 16 depth 20 (Claude's workspace): 13. Nb5 -0.6 -> -4.2 (best 13. h3), then 13...Bxh2+ 14. Kh1 Qh6 and mate on the h-file; smaller errors 5. cxd5, 6. Bb5+, 9. Bd3 (-0.25 -> -0.56). Our engine on the position before move 13 (rn2k2r/pp3ppp/3q4/3pbp2/8/2N1P3/PP3PPP/R1BQ1RK1 w kq - 2 13), run in Claude's workspace (not the laptop, so times differ):
+
+| Engine | Time | Best move per depth (score, pawns, white) | Played |
+|---|---|---|---|
+| Full engine (NN + policy + fqi controller, budget 15 s, max 45 s) | 1.7 s used | d1 Nxd5 +1.46, d2 Nb5 +1.12, d3 Nxd5 +0.63, d4 Nb5 +0.30, then the controller stops | Nb5 |
+| NN, no policy, no controller, movetime 60 s | 60 s | d1-d4 same, d5 Qxd5 +0.13 (3.8 s), d6 Qa4+ -0.03 (34.2 s) | Qa4+ |
+
+
+## Blunder 14...Ng4 vs Stockfish 19 (engine black, Maarten, En Croissant, 11/12)
+
+Game 1-0 in 37 moves. En Croissant eval: 13...Bd6 +0.62 -> +1.22, 14...Ng4?? +1.30 -> +7.24 (knight sacrifice for a Qh4 attack that doesn't work). Our engine on the position before move 14 (r1bq1rk1/2p2ppp/p2b1n2/2Np4/2pP4/1P5P/P1P2PP1/R1BQRBK1 b - - 0 14), Claude's workspace; scores white-positive:
+
+| Engine | Time | Best move per depth | Played |
+|---|---|---|---|
+| Full engine (NN + policy + fqi controller, budget 15 s, max 45 s) | 0.3 s used | d1 Bg4 -0.16, d2 Ng4 -0.44, d3 Ng4 +0.03, then the controller stops | Ng4 |
+| NN, no policy, no controller, movetime 60 s | 60 s | d1-d3 same, d4 Re8 +0.18 (1.2 s), d5 c3 +0.48 (5.4 s), d6 Re8 +0.39 (35.1 s) | Re8 |
+
+Stockfish 16 depth 20 best move: c3.
+
+
+## Think controller: minimum use of long budgets (14/12)
+
+fiveaichess/agents/think_controller.py, ApproximateQController.should_continue: never stop while elapsed < budget - TRAINED_BUDGET (1.0 s) and the next depth fits before the maximum. Same 2 blunder positions, full engine (NN + policy + fqi controller), Claude's workspace, movetime as in En Croissant (15 s). Stockfish 16 depth 20 after the move, white-positive.
+
+| Position | Before (15 s) | After (15 s) | 1 s (unchanged rule) | Stockfish after the move |
+|---|---|---|---|---|
+| 13 (white) | Nb5 after 1.7 s, depth 4 | Qxd5 after 5.8 s, depth 5 (depth 6 doesn't fit in 15 s) | Nxd5, depth 3 (workspace) | h3 -0.52 (best), Qxd5 -0.80, Nb5 -3.77, Nxd5 -4.37 |
+| 14 (black) | Ng4 after 0.3 s, depth 3 | c3 after 8.7 s, depth 5 | Ng4, depth 3 (workspace) | Re8 +1.43, c3 +1.75, Ng4 +4.68 |
 \r\n
