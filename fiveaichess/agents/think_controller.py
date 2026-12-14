@@ -205,6 +205,11 @@ def get_features(board: Board, iteration_results, elapsed: float, budget: float,
     return features
 
 
+# Budget per move (seconds) the controller weights were trained with (scripts/build_think_table.py, train_think.py)
+# Above it the learned stop decision is outside its training data, see ApproximateQController.should_continue
+TRAINED_BUDGET = 1.0
+
+
 class ThinkController:
     """
     Base class: the agent only needs should_continue.
@@ -347,6 +352,13 @@ class ApproximateQController(ThinkController):
         # Always finish min_depth, same as RuleController
         last_depth = iteration_results[-1][0]
         if last_depth < self.min_depth:
+            return True
+
+        # Long budgets: never stop while more than TRAINED_BUDGET seconds of the budget are left
+        # Why: the weights were trained with a 1 s budget only, with 15 s per move they still stopped after depth 3-4
+        # (0.3 s and 1.7 s used, blunders 13. Nb5 and 14...Ng4 vs Stockfish 19 in En Croissant, 11/12)
+        # With a 1 s budget budget - TRAINED_BUDGET <= 0, so nothing changes where the controller was trained and measured
+        if elapsed < budget - TRAINED_BUDGET and elapsed + predicted_next_time(iteration_results) <= maximum:
             return True
 
         # Greedy: the action with the highest Q-value (no exploration when playing)
