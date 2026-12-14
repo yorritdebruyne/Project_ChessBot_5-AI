@@ -69,6 +69,7 @@ class MinimaxAgent(Agent):
             }
         self.MATE_SCORE = 100_000
         self.MAX_EXTENSION_PLY = 12
+        self.STAND_PAT_MARGIN = 1.5  # pawns: how far the NN may differ from pure material
         # Per finished depth: (depth, best move, score (white-positive), nodes, seconds of this depth)
         self.iteration_results: list[tuple[int, Move, float, int, float]] = []
         # TODO: Add transposition table (dict: zobrist hash -> depth, score, flag, best move)
@@ -127,6 +128,17 @@ class MinimaxAgent(Agent):
 
         return captures + promotions + checks + others
 
+    def _material(self, board: Board) -> float:
+        # White-positive material in pawns
+        total = 0.0
+        for piece_type in (chess.PAWN, chess.KNIGHT, chess.BISHOP, chess.ROOK, chess.QUEEN):
+            value = self.piece_values[piece_type] / 100
+            total += value * (
+                len(board.pieces(piece_type, chess.WHITE))
+                - len(board.pieces(piece_type, chess.BLACK))
+            )
+        return total
+    
     def _is_quiet_move(self, board: Board, move: Move) -> bool:
         return (
             not board.is_capture(move)
@@ -337,7 +349,10 @@ class MinimaxAgent(Agent):
             stand_pat = -float('inf') if board.turn == chess.WHITE else float('inf')
             tactical_moves = list(board.legal_moves)
         else:
+            material = self._material(board)
             stand_pat = self.utility.board_value(board)
+            stand_pat = max(material - self.STAND_PAT_MARGIN,
+                            min(material + self.STAND_PAT_MARGIN, stand_pat))
 
             if board.turn == chess.WHITE:
                 if stand_pat >= beta:
