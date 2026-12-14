@@ -1,3 +1,5 @@
+import math
+import random
 import time
 
 import chess
@@ -86,6 +88,12 @@ class MinimaxAgent(Agent):
         self.use_passed_bonus = True
         # Extra ply for a pawn push to the 7th rank or a promotion; False = old behaviour (ablation)
         self.use_pawn_push_extension = True
+        # Opening variation: choose randomly among root moves within this many pawns of the best move; 0.0 = deterministic (ablation)
+        self.root_random_margin = 0.10
+        # Only in the first plies of the game (len(board.move_stack) below this value)
+        self.root_random_until_ply = 20
+        # Own generator so a seed can be set for reproducible games: agent.rng.seed(123)
+        self.rng = random.Random()
         # Per finished depth: (depth, best move, score (white-positive), nodes, seconds of this depth)
         self.iteration_results: list[tuple[int, Move, float, int, float]] = []
         # TODO: Add transposition table (dict: zobrist hash -> depth, score, flag, best move)
@@ -579,6 +587,18 @@ class MinimaxAgent(Agent):
 
         return f"score cp {int(score * 100)}"
 
+    def _pick_with_variation(self, scores: dict[Move, float], maximizing_player: bool, window: float, temperature: float = 0.05) -> Move:
+        # scores: white-positive root scores of the last finished depth; moves outside the window only have a bound and drop out
+        sign = 1 if maximizing_player else -1
+        best_move = max(scores, key=lambda move: sign * scores[move])
+        best = sign * scores[best_move]
+        # Never gamble in lost, won or mating positions
+        if abs(best) > 0.6:
+            return best_move
+        pool = [(move, sign * value - best) for move, value in scores.items() if sign * value >= best - window]
+        weights = [math.exp(diff / temperature) for _, diff in pool]
+        return self.rng.choices([move for move, _ in pool], weights)[0]
+
     def calculate_move(self, board: Board, constraints: dict[str, int] = {}) -> Move | None:
         # Phase 5: two times instead of one
         # budget  = the normal time for this move (what the search used before Phase 5)
@@ -624,6 +644,10 @@ class MinimaxAgent(Agent):
         maximizing_player = True if board.turn == chess.WHITE else False
         depth_limit = constraints.get('depth', self.depth)
 
+        # Opening variation: window > 0 means the root searches every move with a window that is `window` wider
+        window = self.root_random_margin if len(board.move_stack) < self.root_random_until_ply else 0.0
+        last_scores: dict[Move, float] = {}
+
         ordered_moves = self.order_moves(search_board)
         if not ordered_moves:
             return None  # No legal moves available
@@ -644,6 +668,7 @@ class MinimaxAgent(Agent):
             nodes_before_iteration = self.nodes
             iteration_started = time.perf_counter()
             iteration_completed = False
+            scores: dict[Move, float] = {}
             
             try:
                 for move in iteration_moves:
@@ -652,19 +677,25 @@ class MinimaxAgent(Agent):
 
                     # Pawn push to the 7th rank / promotion: search one ply deeper
                     extension = self._pawn_push_extension(search_board, move, 0)
+
+                    # Moves within `window` of the best get an exact score; worse moves are still cut off quickly
+                    low = alpha - window if maximizing_player else alpha
+                    high = beta + window if not maximizing_player else beta
                 
                     search_board.push(move)
                     try:
                         value = self.alphabeta(
                             search_board,
                             depth - 1 + extension,
-                            alpha,
-                            beta,
+                            low,
+                            high,
                             not maximizing_player,
                             ply=1,
                         )
                     finally:
                         search_board.pop()
+
+                    scores[move] = value
                     
                     if maximizing_player:
                         if value > iteration_best_value:
@@ -678,6 +709,7 @@ class MinimaxAgent(Agent):
                         beta = min(beta, iteration_best_value)
 
                 iteration_completed = True
+                last_scores = scores
                         
             except SearchTimeout:
                 break
@@ -702,6 +734,10 @@ class MinimaxAgent(Agent):
             # Phase 5: play now or one ply deeper? (default: always deeper, the deadline stops the search)
             if not self.should_continue(search_board, time.perf_counter() - search_started, budget, maximum):
                 break
+
+        # Opening variation: pick among the near-equal moves of the last finished depth
+        if window > 0 and last_scores and last_best_move in last_scores:
+            return self._pick_with_variation(last_scores, maximizing_player, window)
         return last_best_move
 
     def should_continue(self, board: Board, elapsed: float, budget: float, maximum: float) -> bool:
