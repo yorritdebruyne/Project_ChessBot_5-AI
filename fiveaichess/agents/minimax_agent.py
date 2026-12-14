@@ -69,6 +69,14 @@ class MinimaxAgent(Agent):
             }
         self.MATE_SCORE = 100_000
         self.MAX_EXTENSION_PLY = 12
+        
+                # Transposition table: hash of the position -> (depth, score, flag, best move)
+        self.use_tt = True # Switch for the ablation table
+        self.tt: dict = {}
+        self.TT_MAX_SIZE = 500_000
+        self.TT_EXACT, self.TT_LOWER, self.TT_UPPER = 0, 1, 2
+        self.tt_hits = 0
+        
         self.STAND_PAT_MARGIN = 1.5  # pawns: how far the NN may differ from pure material
         # Per finished depth: (depth, best move, score (white-positive), nodes, seconds of this depth)
         self.iteration_results: list[tuple[int, Move, float, int, float]] = []
@@ -166,6 +174,37 @@ class MinimaxAgent(Agent):
         self.cutoffs += 1
         if index == 0:
             self.first_move_cutoffs += 1
+    
+    def _tt_store_score(self, score: float, ply: int) -> float:
+        # Mate scores depend on the ply: store them relative to this node, not to the root
+        if score >= self.MATE_SCORE - 1000:
+            return score + ply
+        if score <= -self.MATE_SCORE + 1000:
+            return score - ply
+        return score
+
+    def _tt_load_score(self, score: float, ply: int) -> float:
+        if score >= self.MATE_SCORE - 1000:
+            return score - ply
+        if score <= -self.MATE_SCORE + 1000:
+            return score + ply
+        return score
+
+    def _tt_store(self, key, depth: int, value: float, alpha_start: float, beta_start: float, best_move, ply: int):
+        # value <= alpha: we only know "at most value" (upper bound), value >= beta: "at least value" (lower bound)
+        if value <= alpha_start:
+            flag = self.TT_UPPER
+            best_move = None # A move that failed low says nothing about the best move
+        elif value >= beta_start:
+            flag = self.TT_LOWER
+        else:
+            flag = self.TT_EXACT
+
+        old = self.tt.get(key)
+        if old is None or depth >= old[0]:
+            if len(self.tt) >= self.TT_MAX_SIZE:
+                self.tt.clear()
+            self.tt[key] = (depth, self._tt_store_score(value, ply), flag, best_move)
 
     def capture_score(self, board: Board, move: Move):
         captured_piece = board.piece_at(move.to_square)
@@ -270,12 +309,38 @@ class MinimaxAgent(Agent):
         if depth == 0:
             return self.quiescence(board, alpha, beta, ply, 0)
 
-        # Use sorted order
+        # Transposition table: probe
+        key = None
+        tt_move = None
+        if self.use_tt:
+            key = hash(board._transposition_key())
+            entry = self.tt.get(key)
+            if entry is not None:
+                tt_depth, tt_score, tt_flag, tt_move = entry
+                if tt_depth >= depth: # Searched at least as deep as we need now
+                    tt_score = self._tt_load_score(tt_score, ply)
+                    if tt_flag == self.TT_EXACT:
+                        self.tt_hits += 1
+                        return tt_score
+                    if tt_flag == self.TT_LOWER:
+                        alpha = max(alpha, tt_score)
+                    else:
+                        beta = min(beta, tt_score)
+                    if alpha >= beta:
+                        self.tt_hits += 1
+                        return tt_score
+        alpha_start, beta_start = alpha, beta
+
+        # Use sorted order, the move from the table first
         ordered_moves = self.order_moves(board, ply, depth)
+        if tt_move is not None and tt_move in ordered_moves:
+            ordered_moves.remove(tt_move)
+            ordered_moves.insert(0, tt_move)
 
         # Player is maximizing player
         if maximizing_player:
             best_value = - float('inf')
+            best_move = None
             for index, move in enumerate(ordered_moves):
                 # Play move
                 board.push(move)
@@ -286,18 +351,23 @@ class MinimaxAgent(Agent):
                     # Reverse move even if the search is interrupted by a timeout
                     board.pop()
                 # Evaluate values until the optimal move is determined
-                best_value = max(value, best_value)
+                if value > best_value:
+                    best_value = value
+                    best_move = move
                 # Evaluate if alpha is the highest value
                 alpha = max(alpha, best_value)
                 if alpha >= beta:
                     self._record_quiet_cutoff(board, move, depth, ply)
                     self._count_cutoff(index)
                     break # Prune: no value in searching any further
+            if self.use_tt:
+                self._tt_store(key, depth, best_value, alpha_start, beta_start, best_move, ply)
             return best_value
 
         # Player is minimizing player
         else:
             worst_value = float('inf')
+            best_move = None
             for index, move in enumerate(ordered_moves):
                 # Play move
                 board.push(move)
@@ -308,13 +378,17 @@ class MinimaxAgent(Agent):
                     # Reverse move even if the search is interrupted by a timeout
                     board.pop()
                 # Evaluate values until the optimal move is determined
-                worst_value = min(value, worst_value)
+                if value < worst_value:
+                    worst_value = value
+                    best_move = move
                 # Evaluate if beta is the lowest value
                 beta = min(beta, worst_value)
                 if beta <= alpha:
                     self._record_quiet_cutoff(board, move, depth, ply)
                     self._count_cutoff(index)
                     break  # Prune: no value in searching any further
+            if self.use_tt:
+                self._tt_store(key, depth, worst_value, alpha_start, beta_start, best_move, ply)
             return worst_value
 
     # ---------------------------
@@ -472,6 +546,8 @@ class MinimaxAgent(Agent):
         self.first_move_cutoffs = 0
         self.iteration_results.clear() # Reset at the start of every move
         self.killer_moves.clear()
+        self.tt.clear() # One table per move; it still works across the iterations of this move
+        self.tt_hits = 0
         self.history_scores.clear()
 
         search_board = board.copy(stack=True)
