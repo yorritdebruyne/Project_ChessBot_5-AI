@@ -33,6 +33,9 @@ class MinimaxAgent(Agent):
 
     author = "Group5"
 
+    # Passed-pawn bonus in pawns, indexed by the rank counted from the pawn's own side (0 = own back rank)
+    PASSED_BONUS = (0.0, 0.0, 0.0, 0.10, 0.25, 0.50, 1.00, 0.0)
+
     def __init__(
         self,
         utility: Utility,
@@ -78,6 +81,11 @@ class MinimaxAgent(Agent):
         self.tt_hits = 0
         
         self.STAND_PAT_MARGIN = 1.5  # pawns: how far the NN may differ from pure material
+        # Passed pawns are counted on top of the clamped NN value, so a pawn close to promotion is not capped by STAND_PAT_MARGIN
+        # False = old behaviour, so the effect can be measured (ablation)
+        self.use_passed_bonus = True
+        # Extra ply for a pawn push to the 7th rank or a promotion; False = old behaviour (ablation)
+        self.use_pawn_push_extension = True
         # Per finished depth: (depth, best move, score (white-positive), nodes, seconds of this depth)
         self.iteration_results: list[tuple[int, Move, float, int, float]] = []
         # TODO: Add transposition table (dict: zobrist hash -> depth, score, flag, best move)
@@ -89,6 +97,7 @@ class MinimaxAgent(Agent):
     def order_moves(self, board: Board, ply: int = 0, depth: int | None = None):
         captures = []
         promotions = []
+        pawn_pushes = []
         checks = []
         others = []
 
@@ -100,6 +109,8 @@ class MinimaxAgent(Agent):
                 captures.append(move)
             elif move.promotion:
                 promotions.append(move)
+            elif self.use_pawn_push_extension and self._is_dangerous_pawn_push(board, move):
+                pawn_pushes.append(move)
             else:
                 board.push(move)
                 if board.is_check():
@@ -134,7 +145,7 @@ class MinimaxAgent(Agent):
             reverse=True,
         )
 
-        return captures + promotions + checks + others
+        return captures + promotions + pawn_pushes + checks + others
 
     def _material(self, board: Board) -> float:
         # White-positive material in pawns
@@ -146,6 +157,53 @@ class MinimaxAgent(Agent):
                 - len(board.pieces(piece_type, chess.BLACK))
             )
         return total
+
+    def _passed_pawn_bonus(self, board: Board) -> float:
+        # White-positive bonus in pawns for passed pawns, halved when an enemy piece blocks the pawn
+        total = 0.0
+        for color in (chess.WHITE, chess.BLACK):
+            step = 1 if color == chess.WHITE else -1
+            enemy_pawns = board.pieces(chess.PAWN, not color)
+            for square in board.pieces(chess.PAWN, color):
+                file = chess.square_file(square)
+                rank = chess.square_rank(square)
+                relative = rank if color == chess.WHITE else 7 - rank
+                bonus = self.PASSED_BONUS[relative]
+                if bonus == 0.0:
+                    continue
+                passed = True
+                for f in (file - 1, file, file + 1):
+                    r = rank + step
+                    while passed and 0 <= f <= 7 and 0 <= r <= 7:
+                        if chess.square(f, r) in enemy_pawns:
+                            passed = False
+                        r += step
+                if not passed:
+                    continue
+                blocker = board.piece_at(square + 8 * step)
+                if blocker is not None and blocker.color != color:
+                    bonus *= 0.5 # Blockade
+                total += bonus if color == chess.WHITE else -bonus
+        return total
+
+    def _is_dangerous_pawn_push(self, board: Board, move: Move) -> bool:
+        # A pawn move to the 7th rank (counted from the mover's side) or a promotion; call before pushing the move
+        if board.piece_type_at(move.from_square) != chess.PAWN:
+            return False
+        rank = chess.square_rank(move.to_square)
+        if board.turn == chess.BLACK:
+            rank = 7 - rank
+        return rank >= 6
+
+    def _pawn_push_extension(self, board: Board, move: Move, ply: int) -> int:
+        # Extra ply for the child node of this move (same ply limit as the check extension)
+        if (
+            self.use_pawn_push_extension
+            and ply < self.MAX_EXTENSION_PLY
+            and self._is_dangerous_pawn_push(board, move)
+        ):
+            return 1
+        return 0
     
     def _is_quiet_move(self, board: Board, move: Move) -> bool:
         return (
@@ -342,11 +400,13 @@ class MinimaxAgent(Agent):
             best_value = - float('inf')
             best_move = None
             for index, move in enumerate(ordered_moves):
+                # Pawn push to the 7th rank / promotion: search one ply deeper
+                extension = self._pawn_push_extension(board, move, ply)
                 # Play move
                 board.push(move)
                 # Calculate new value
                 try:
-                    value = self.alphabeta(board, depth - 1, alpha, beta, False, ply + 1)
+                    value = self.alphabeta(board, depth - 1 + extension, alpha, beta, False, ply + 1)
                 finally:
                     # Reverse move even if the search is interrupted by a timeout
                     board.pop()
@@ -369,11 +429,13 @@ class MinimaxAgent(Agent):
             worst_value = float('inf')
             best_move = None
             for index, move in enumerate(ordered_moves):
+                # Pawn push to the 7th rank / promotion: search one ply deeper
+                extension = self._pawn_push_extension(board, move, ply)
                 # Play move
                 board.push(move)
                 # Evaluate recursively
                 try:
-                    value = self.alphabeta(board, depth - 1, alpha, beta, True, ply + 1)
+                    value = self.alphabeta(board, depth - 1 + extension, alpha, beta, True, ply + 1)
                 finally:
                     # Reverse move even if the search is interrupted by a timeout
                     board.pop()
@@ -427,6 +489,8 @@ class MinimaxAgent(Agent):
             stand_pat = self.utility.board_value(board)
             stand_pat = max(material - self.STAND_PAT_MARGIN,
                             min(material + self.STAND_PAT_MARGIN, stand_pat))
+            if self.use_passed_bonus:
+                stand_pat += self._passed_pawn_bonus(board)
 
             if board.turn == chess.WHITE:
                 if stand_pat >= beta:
@@ -437,12 +501,18 @@ class MinimaxAgent(Agent):
                     return stand_pat
                 beta = min(beta, stand_pat)
 
-            # Captures and promotions always; quiet checks only in the first quiescence ply
+            # Captures and promotions always; quiet checks and pawn pushes to the 7th rank only in the first quiescence ply
             tactical_moves = [
                 move for move in board.legal_moves
                 if board.is_capture(move)
                 or move.promotion
-                or (qply == 0 and board.gives_check(move))
+                or (
+                    qply == 0
+                    and (
+                        board.gives_check(move)
+                        or (self.use_pawn_push_extension and self._is_dangerous_pawn_push(board, move))
+                    )
+                )
             ]
 
         # Captures/promotions first (MVV-LVA), quiet checks after them
@@ -579,12 +649,15 @@ class MinimaxAgent(Agent):
                 for move in iteration_moves:
                     if time.perf_counter() >= self.search_deadline:
                         raise SearchTimeout()
+
+                    # Pawn push to the 7th rank / promotion: search one ply deeper
+                    extension = self._pawn_push_extension(search_board, move, 0)
                 
                     search_board.push(move)
                     try:
                         value = self.alphabeta(
                             search_board,
-                            depth - 1,
+                            depth - 1 + extension,
                             alpha,
                             beta,
                             not maximizing_player,
