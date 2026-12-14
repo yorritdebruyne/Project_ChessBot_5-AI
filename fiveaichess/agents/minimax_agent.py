@@ -68,6 +68,7 @@ class MinimaxAgent(Agent):
                 chess.KING: 20000
             }
         self.MATE_SCORE = 100_000
+        self.MAX_EXTENSION_PLY = 12
         # Per finished depth: (depth, best move, score (white-positive), nodes, seconds of this depth)
         self.iteration_results: list[tuple[int, Move, float, int, float]] = []
         # TODO: Add transposition table (dict: zobrist hash -> depth, score, flag, best move)
@@ -251,8 +252,11 @@ class MinimaxAgent(Agent):
         ):
             return 0
 
+        if board.is_check() and ply < self.MAX_EXTENSION_PLY:
+            depth += 1
+
         if depth == 0:
-            return self.quiescence(board, alpha, beta, ply)
+            return self.quiescence(board, alpha, beta, ply, 0)
 
         # Use sorted order
         ordered_moves = self.order_moves(board, ply, depth)
@@ -308,7 +312,7 @@ class MinimaxAgent(Agent):
     # Extends the search for captures and promotions to avoid evaluating a
     # position in the middle of a tactical exchange. Tactical moves are
     # ordered by the existing MVV-LVA-style capture score.
-    def quiescence(self, board: Board, alpha: float, beta: float, ply: int = 0):
+    def quiescence(self, board: Board, alpha: float, beta: float, ply: int = 0, qply: int = 0):
         self.nodes += 1
 
         if self.nodes % 1024 == 0 and time.perf_counter() >= self.search_deadline:
@@ -327,24 +331,37 @@ class MinimaxAgent(Agent):
         ):
             return 0
 
-        stand_pat = self.utility.board_value(board)
+        in_check = board.is_check()
 
-        if board.turn == chess.WHITE:
-            if stand_pat >= beta:
-                return stand_pat
-            alpha = max(alpha, stand_pat)
+        if in_check:
+            stand_pat = -float('inf') if board.turn == chess.WHITE else float('inf')
+            tactical_moves = list(board.legal_moves)
         else:
-            if stand_pat <= alpha:
-                return stand_pat
-            beta = min(beta, stand_pat)
+            stand_pat = self.utility.board_value(board)
 
-        tactical_moves = [
-            move for move in board.legal_moves
-            if board.is_capture(move) or move.promotion
-        ]
+            if board.turn == chess.WHITE:
+                if stand_pat >= beta:
+                    return stand_pat
+                alpha = max(alpha, stand_pat)
+            else:
+                if stand_pat <= alpha:
+                    return stand_pat
+                beta = min(beta, stand_pat)
 
+            # Captures and promotions always; quiet checks only in the first quiescence ply
+            tactical_moves = [
+                move for move in board.legal_moves
+                if board.is_capture(move)
+                or move.promotion
+                or (qply == 0 and board.gives_check(move))
+            ]
+
+        # Captures/promotions first (MVV-LVA), quiet checks after them
         tactical_moves.sort(
-            key=lambda move: self.capture_score(board, move),
+            key=lambda move: (
+                board.is_capture(move) or move.promotion is not None,
+                self.capture_score(board, move),
+            ),
             reverse=True,
         )
 
@@ -354,7 +371,7 @@ class MinimaxAgent(Agent):
             for move in tactical_moves:
                 board.push(move)
                 try:
-                    value = self.quiescence(board, alpha, beta, ply + 1)
+                    value = self.quiescence(board, alpha, beta, ply + 1, qply + 1)
                 finally:
                     board.pop()
 
@@ -371,7 +388,7 @@ class MinimaxAgent(Agent):
         for move in tactical_moves:
             board.push(move)
             try:
-                value = self.quiescence(board, alpha, beta, ply + 1)
+                value = self.quiescence(board, alpha, beta, ply + 1, qply + 1)
             finally:
                 board.pop()
 
