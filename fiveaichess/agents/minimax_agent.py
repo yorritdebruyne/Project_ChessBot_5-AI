@@ -122,6 +122,11 @@ class MinimaxAgent(Agent):
         self.POLICY_LOW_REL = 0.25
         self.policy_rel: dict[Move, float] = {}
         self.policy_lmr_hits = 0
+        
+        # Principal variation search: the first move gets the full window, the others a narrow one first; False = old behaviour (ablation)
+        self.use_pvs = True
+        self.PVS_MARGIN = 0.01     # pawns: width of the narrow window
+        self.pvs_researches = 0    # statistics for the report
 
     # Sort moves in order to make alpha-beta pruning faster
     def order_moves(self, board: Board, ply: int = 0, depth: int | None = None):
@@ -262,6 +267,47 @@ class MinimaxAgent(Agent):
             reduction += 1
             self.policy_lmr_hits += 1
         return min(reduction, depth - 2)  # the child always keeps at least depth 1
+    
+    def _search_child(self, board: Board, depth: int, reduction: int, alpha: float, beta: float,
+                      parent_max: bool, ply: int, first: bool) -> float:
+        # Board already has the move pushed. depth = full child depth, reduction = LMR reduction (0 = none)
+        child_max = not parent_max
+        bound = alpha if parent_max else beta
+
+        # First move, PVS off, or no finite bound yet: plain search (with LMR re-search as before)
+        if not self.use_pvs or first or not math.isfinite(bound):
+            value = self.alphabeta(board, depth - reduction, alpha, beta, child_max, ply + 1)
+            if reduction:
+                if (parent_max and value > alpha) or (not parent_max and value < beta):
+                    # The reduced move surprised us: search it again at full depth
+                    self.lmr_researches += 1
+                    value = self.alphabeta(board, depth, alpha, beta, child_max, ply + 1)
+                else:
+                    self.lmr_reductions += 1
+            return value
+
+        # Narrow window: (alpha, alpha + margin) for MAX, (beta - margin, beta) for MIN
+        if parent_max:
+            low, high = alpha, min(beta, alpha + self.PVS_MARGIN)
+        else:
+            low, high = max(alpha, beta - self.PVS_MARGIN), beta
+
+        value = self.alphabeta(board, depth - reduction, low, high, child_max, ply + 1)
+        if reduction:
+            if (parent_max and value > low) or (not parent_max and value < high):
+                self.lmr_researches += 1
+                value = self.alphabeta(board, depth, low, high, child_max, ply + 1)
+            else:
+                self.lmr_reductions += 1
+
+        # The narrow window failed (MAX: high, MIN: low) but the move may still be inside the real window: full window
+        if parent_max and high <= value < beta:
+            self.pvs_researches += 1
+            value = self.alphabeta(board, depth, alpha, beta, child_max, ply + 1)
+        elif not parent_max and alpha < value <= low:
+            self.pvs_researches += 1
+            value = self.alphabeta(board, depth, alpha, beta, child_max, ply + 1)
+        return value
     
     def _is_quiet_move(self, board: Board, move: Move) -> bool:
         return (
@@ -494,15 +540,10 @@ class MinimaxAgent(Agent):
                 reduction = self._lmr_reduction(board, move, index, depth, in_check, extension, policy_rel.get(move))
                 board.push(move)
                 try:
-                    value = self.alphabeta(board, depth - 1 + extension - reduction, alpha, beta, False, ply + 1)
-                    if reduction and value > alpha:
-                        # The reduced move surprised us: search it again at full depth
-                        self.lmr_researches += 1
-                        value = self.alphabeta(board, depth - 1 + extension, alpha, beta, False, ply + 1)
-                    elif reduction:
-                        self.lmr_reductions += 1
+                    value = self._search_child(board, depth - 1 + extension, reduction, alpha, beta, True, ply, index == 0)
                 finally:
                     board.pop()
+                # (the rest stays unchanged: best_value, alpha, cut-off, break)
                 # (the rest stays: best_value, alpha, cut-off, break)
                 # Evaluate values until the optimal move is determined
                 if value > best_value:
@@ -527,14 +568,10 @@ class MinimaxAgent(Agent):
                 reduction = self._lmr_reduction(board, move, index, depth, in_check, extension, policy_rel.get(move))
                 board.push(move)
                 try:
-                    value = self.alphabeta(board, depth - 1 + extension - reduction, alpha, beta, True, ply + 1)
-                    if reduction and value < beta:
-                        self.lmr_researches += 1
-                        value = self.alphabeta(board, depth - 1 + extension, alpha, beta, True, ply + 1)
-                    elif reduction:
-                        self.lmr_reductions += 1
+                    value = self._search_child(board, depth - 1 + extension, reduction, alpha, beta, False, ply, index == 0)
                 finally:
                     board.pop()
+                # (the rest stays unchanged: worst_value, beta, cut-off, break)
                 # (the rest stays: worst_value, beta, cut-off, break)
                 # Evaluate values until the optimal move is determined
                 if value < worst_value:
@@ -732,6 +769,7 @@ class MinimaxAgent(Agent):
         self.history_scores.clear()
         self.null_cutoffs = 0
         self.policy_lmr_hits = 0
+        self.pvs_researches = 0
 
         search_board = board.copy(stack=True)
         maximizing_player = True if board.turn == chess.WHITE else False
