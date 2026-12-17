@@ -1,6 +1,7 @@
 import math
 import random
 import time
+import numpy as np
 
 import chess
 
@@ -113,6 +114,14 @@ class MinimaxAgent(Agent):
         self.NULL_MIN_DEPTH = 3
         self.NULL_MARGIN = 0.01    # pawns: width of the null window
         self.null_cutoffs = 0      # statistics for the report
+        
+        # E3: the policy network decides how deep a move is searched; low-probability quiet moves get one extra ply of reduction
+        # False = plain LMR (ablation)
+        self.use_policy_lmr = True
+        # Relative probability = softmax probability x number of scored moves (1.0 = as likely as average)
+        self.POLICY_LOW_REL = 0.25
+        self.policy_rel: dict[Move, float] = {}
+        self.policy_lmr_hits = 0
 
     # Sort moves in order to make alpha-beta pruning faster
     def order_moves(self, board: Board, ply: int = 0, depth: int | None = None):
@@ -124,6 +133,7 @@ class MinimaxAgent(Agent):
 
         # depth None = the root (called from calculate_move): always use the policy there
         use_policy = self.policy is not None and (depth is None or depth >= self.policy_min_depth)
+        self.policy_rel = {}
 
         for move in board.legal_moves:
             if board.is_capture(move):
@@ -149,7 +159,12 @@ class MinimaxAgent(Agent):
         # Measured on 115 game positions: -7.0% nodes at depth 4, -2.7% at depth 5 (scripts/compare_orderings.py)
         policy_scores = {}
         if use_policy and checks + others:
-            policy_scores = dict(zip(checks + others, self.policy.move_scores(board, checks + others)))
+            scored = checks + others
+            raw = self.policy.move_scores(board, scored)
+            policy_scores = dict(zip(scored, raw))
+            # Softmax over the scored moves, scaled so that 1.0 = average (E3)
+            exp = np.exp(raw - raw.max())
+            self.policy_rel = dict(zip(scored, exp / exp.sum() * len(scored)))
             # Checks keep their place in front, the network decides the order among them
             checks.sort(key=lambda move: policy_scores[move], reverse=True)
 
@@ -230,20 +245,22 @@ class MinimaxAgent(Agent):
             return 1
         return 0
     
-    def _lmr_reduction(self, board: Board, move: Move, index: int, depth: int, in_check: bool, extension: int) -> int:
+    def _lmr_reduction(self, board: Board, move: Move, index: int, depth: int, in_check: bool, extension: int, policy_rel: float | None = None) -> int:
         # Call before pushing the move. 0 = search at full depth.
-        if (
-            not self.use_lmr
-            or depth < self.LMR_MIN_DEPTH
-            or index < self.LMR_MIN_INDEX
-            or in_check
-            or extension
-        ):
+        if depth < self.LMR_MIN_DEPTH or in_check or extension:
             return 0
         # Captures, promotions, checks and dangerous pawn pushes are never reduced
         if not self._is_quiet_move(board, move) or self._is_dangerous_pawn_push(board, move):
             return 0
-        reduction = 2 if (depth >= 6 and index >= 6) else 1
+
+        reduction = 0
+        # Normal LMR: late moves in the order
+        if self.use_lmr and index >= self.LMR_MIN_INDEX:
+            reduction = 2 if (depth >= 6 and index >= 6) else 1
+        # E3: the policy network finds this move unlikely; the first move (TT move) is never reduced
+        if self.use_policy_lmr and policy_rel is not None and index >= 1 and policy_rel < self.POLICY_LOW_REL:
+            reduction += 1
+            self.policy_lmr_hits += 1
         return min(reduction, depth - 2)  # the child always keeps at least depth 1
     
     def _is_quiet_move(self, board: Board, move: Move) -> bool:
@@ -461,6 +478,7 @@ class MinimaxAgent(Agent):
 
         # Use sorted order, the move from the table first
         ordered_moves = self.order_moves(board, ply, depth)
+        policy_rel = self.policy_rel  # keep a local copy, the recursion overwrites self.policy_rel
         if tt_move is not None and tt_move in ordered_moves:
             ordered_moves.remove(tt_move)
             ordered_moves.insert(0, tt_move)
@@ -473,7 +491,7 @@ class MinimaxAgent(Agent):
             best_move = None
             for index, move in enumerate(ordered_moves):
                 extension = self._pawn_push_extension(board, move, ply)
-                reduction = self._lmr_reduction(board, move, index, depth, in_check, extension)
+                reduction = self._lmr_reduction(board, move, index, depth, in_check, extension, policy_rel.get(move))
                 board.push(move)
                 try:
                     value = self.alphabeta(board, depth - 1 + extension - reduction, alpha, beta, False, ply + 1)
@@ -506,7 +524,7 @@ class MinimaxAgent(Agent):
             best_move = None
             for index, move in enumerate(ordered_moves):
                 extension = self._pawn_push_extension(board, move, ply)
-                reduction = self._lmr_reduction(board, move, index, depth, in_check, extension)
+                reduction = self._lmr_reduction(board, move, index, depth, in_check, extension, policy_rel.get(move))
                 board.push(move)
                 try:
                     value = self.alphabeta(board, depth - 1 + extension - reduction, alpha, beta, True, ply + 1)
@@ -713,6 +731,7 @@ class MinimaxAgent(Agent):
         self.lmr_researches = 0
         self.history_scores.clear()
         self.null_cutoffs = 0
+        self.policy_lmr_hits = 0
 
         search_board = board.copy(stack=True)
         maximizing_player = True if board.turn == chess.WHITE else False
