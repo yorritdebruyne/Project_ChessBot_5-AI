@@ -172,7 +172,7 @@ def player_name(name: str, weights, depth: int, policy=None, controller: str = '
 
 
 # Switches of Maarten's search parts (attributes of MinimaxAgent), for the Phase 8 ablation table
-SEARCH_SWITCHES = ['tt', 'passed-bonus', 'pawn-push', 'random']
+SEARCH_SWITCHES = ['tt', 'passed-bonus', 'pawn-push', 'random', 'lmr', 'null-move', 'policy-lmr', 'pvs']
 
 
 def apply_switches(agent: MinimaxAgent, disabled: list[str]) -> MinimaxAgent:
@@ -186,6 +186,15 @@ def apply_switches(agent: MinimaxAgent, disabled: list[str]) -> MinimaxAgent:
     # Opening variation off = always the best root move (deterministic)
     if 'random' in disabled:
         agent.root_random_margin = 0.0
+    # Selective search (17/12): late move reductions, null-move pruning, policy-guided reductions (E3), principal variation search
+    if 'lmr' in disabled:
+        agent.use_lmr = False
+    if 'null-move' in disabled:
+        agent.use_null_move = False
+    if 'policy-lmr' in disabled:
+        agent.use_policy_lmr = False
+    if 'pvs' in disabled:
+        agent.use_pvs = False
     return agent
 
 
@@ -560,7 +569,7 @@ if __name__ == '__main__':
                         help='our agent may think up to this factor x its normal budget (default: 3 with a controller, 1 without)')
     parser.add_argument('--vs-max-factor', type=float, default=None, help='same for the --vs-utility agent')
     parser.add_argument('--disable', nargs='+', choices=SEARCH_SWITCHES, default=[],
-                        help='switch off search parts of our agent for the ablation (tt, passed-bonus, pawn-push, random)')
+                        help='switch off search parts of our agent for the ablation (tt, passed-bonus, pawn-push, random, lmr, null-move, policy-lmr, pvs)')
     parser.add_argument('--auto-elo', action='store_true',
                         help='adapt Stockfish Elo to estimate our rating (default: NN, 300 games)')
     args = parser.parse_args()
