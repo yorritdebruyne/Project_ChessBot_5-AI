@@ -1,6 +1,7 @@
 import math
 import random
 import time
+import numpy as np
 
 import chess
 
@@ -100,6 +101,32 @@ class MinimaxAgent(Agent):
         #       Use chess.polyglot.zobrist_hash(board) as key
         self.killer_moves: dict[int, list[Move]] = {}
         self.history_scores: dict[tuple[chess.Color, int, int], int] = {}
+        
+        # Late move reductions: late, quiet moves are searched less deep first; False = old behaviour (ablation)
+        self.use_lmr = True
+        self.LMR_MIN_DEPTH = 3     # only at nodes with at least this remaining depth
+        self.LMR_MIN_INDEX = 3     # the first 3 moves in the order are always searched at full depth
+        self.lmr_reductions = 0    # statistics for the report
+        self.lmr_researches = 0
+        
+        # Null-move pruning: give the opponent a free move; if we still beat beta, cut off; False = old behaviour (ablation)
+        self.use_null_move = True
+        self.NULL_MIN_DEPTH = 3
+        self.NULL_MARGIN = 0.01    # pawns: width of the null window
+        self.null_cutoffs = 0      # statistics for the report
+        
+        # E3: the policy network decides how deep a move is searched; low-probability quiet moves get one extra ply of reduction
+        # False = plain LMR (ablation)
+        self.use_policy_lmr = True
+        # Relative probability = softmax probability x number of scored moves (1.0 = as likely as average)
+        self.POLICY_LOW_REL = 0.25
+        self.policy_rel: dict[Move, float] = {}
+        self.policy_lmr_hits = 0
+        
+        # Principal variation search: the first move gets the full window, the others a narrow one first; False = old behaviour (ablation)
+        self.use_pvs = True
+        self.PVS_MARGIN = 0.01     # pawns: width of the narrow window
+        self.pvs_researches = 0    # statistics for the report
 
     # Sort moves in order to make alpha-beta pruning faster
     def order_moves(self, board: Board, ply: int = 0, depth: int | None = None):
@@ -111,6 +138,7 @@ class MinimaxAgent(Agent):
 
         # depth None = the root (called from calculate_move): always use the policy there
         use_policy = self.policy is not None and (depth is None or depth >= self.policy_min_depth)
+        self.policy_rel = {}
 
         for move in board.legal_moves:
             if board.is_capture(move):
@@ -136,7 +164,12 @@ class MinimaxAgent(Agent):
         # Measured on 115 game positions: -7.0% nodes at depth 4, -2.7% at depth 5 (scripts/compare_orderings.py)
         policy_scores = {}
         if use_policy and checks + others:
-            policy_scores = dict(zip(checks + others, self.policy.move_scores(board, checks + others)))
+            scored = checks + others
+            raw = self.policy.move_scores(board, scored)
+            policy_scores = dict(zip(scored, raw))
+            # Softmax over the scored moves, scaled so that 1.0 = average (E3)
+            exp = np.exp(raw - raw.max())
+            self.policy_rel = dict(zip(scored, exp / exp.sum() * len(scored)))
             # Checks keep their place in front, the network decides the order among them
             checks.sort(key=lambda move: policy_scores[move], reverse=True)
 
@@ -165,6 +198,10 @@ class MinimaxAgent(Agent):
                 - len(board.pieces(piece_type, chess.BLACK))
             )
         return total
+    
+    def _has_non_pawn_material(self, board: Board, color: chess.Color) -> bool:
+        # Pieces other than pawns and the king: without them zugzwang is likely, so no null move
+        return bool(board.occupied_co[color] & ~(board.pawns | board.kings))
 
     def _passed_pawn_bonus(self, board: Board) -> float:
         # White-positive bonus in pawns for passed pawns, halved when an enemy piece blocks the pawn
@@ -212,6 +249,65 @@ class MinimaxAgent(Agent):
         ):
             return 1
         return 0
+    
+    def _lmr_reduction(self, board: Board, move: Move, index: int, depth: int, in_check: bool, extension: int, policy_rel: float | None = None) -> int:
+        # Call before pushing the move. 0 = search at full depth.
+        if depth < self.LMR_MIN_DEPTH or in_check or extension:
+            return 0
+        # Captures, promotions, checks and dangerous pawn pushes are never reduced
+        if not self._is_quiet_move(board, move) or self._is_dangerous_pawn_push(board, move):
+            return 0
+
+        reduction = 0
+        # Normal LMR: late moves in the order
+        if self.use_lmr and index >= self.LMR_MIN_INDEX:
+            reduction = 2 if (depth >= 6 and index >= 6) else 1
+        # E3: the policy network finds this move unlikely; the first move (TT move) is never reduced
+        if self.use_policy_lmr and policy_rel is not None and index >= 1 and policy_rel < self.POLICY_LOW_REL:
+            reduction += 1
+            self.policy_lmr_hits += 1
+        return min(reduction, depth - 2)  # the child always keeps at least depth 1
+    
+    def _search_child(self, board: Board, depth: int, reduction: int, alpha: float, beta: float,
+                      parent_max: bool, ply: int, first: bool) -> float:
+        # Board already has the move pushed. depth = full child depth, reduction = LMR reduction (0 = none)
+        child_max = not parent_max
+        bound = alpha if parent_max else beta
+
+        # First move, PVS off, or no finite bound yet: plain search (with LMR re-search as before)
+        if not self.use_pvs or first or not math.isfinite(bound):
+            value = self.alphabeta(board, depth - reduction, alpha, beta, child_max, ply + 1)
+            if reduction:
+                if (parent_max and value > alpha) or (not parent_max and value < beta):
+                    # The reduced move surprised us: search it again at full depth
+                    self.lmr_researches += 1
+                    value = self.alphabeta(board, depth, alpha, beta, child_max, ply + 1)
+                else:
+                    self.lmr_reductions += 1
+            return value
+
+        # Narrow window: (alpha, alpha + margin) for MAX, (beta - margin, beta) for MIN
+        if parent_max:
+            low, high = alpha, min(beta, alpha + self.PVS_MARGIN)
+        else:
+            low, high = max(alpha, beta - self.PVS_MARGIN), beta
+
+        value = self.alphabeta(board, depth - reduction, low, high, child_max, ply + 1)
+        if reduction:
+            if (parent_max and value > low) or (not parent_max and value < high):
+                self.lmr_researches += 1
+                value = self.alphabeta(board, depth, low, high, child_max, ply + 1)
+            else:
+                self.lmr_reductions += 1
+
+        # The narrow window failed (MAX: high, MIN: low) but the move may still be inside the real window: full window
+        if parent_max and high <= value < beta:
+            self.pvs_researches += 1
+            value = self.alphabeta(board, depth, alpha, beta, child_max, ply + 1)
+        elif not parent_max and alpha < value <= low:
+            self.pvs_researches += 1
+            value = self.alphabeta(board, depth, alpha, beta, child_max, ply + 1)
+        return value
     
     def _is_quiet_move(self, board: Board, move: Move) -> bool:
         return (
@@ -350,6 +446,7 @@ class MinimaxAgent(Agent):
         beta: float,
         maximizing_player: bool,
         ply: int = 0,
+        allow_null: bool = True,
     ):
         self.nodes += 1 # Nodes expanded
 
@@ -396,28 +493,58 @@ class MinimaxAgent(Agent):
                         self.tt_hits += 1
                         return tt_score
         alpha_start, beta_start = alpha, beta
+        
+        # Null-move pruning
+        if (
+            self.use_null_move
+            and allow_null
+            and depth >= self.NULL_MIN_DEPTH
+            and not board.is_check()
+            and self._has_non_pawn_material(board, board.turn)
+        ):
+            reduction = 3 if depth >= 6 else 2
+            if maximizing_player and math.isfinite(beta):
+                board.push(Move.null())
+                try:
+                    value = self.alphabeta(board, depth - 1 - reduction, beta - self.NULL_MARGIN, beta, False, ply + 1, False)
+                finally:
+                    board.pop()
+                if value >= beta and abs(value) < self.MATE_SCORE - 1000:
+                    self.null_cutoffs += 1
+                    return beta
+            elif not maximizing_player and math.isfinite(alpha):
+                board.push(Move.null())
+                try:
+                    value = self.alphabeta(board, depth - 1 - reduction, alpha, alpha + self.NULL_MARGIN, True, ply + 1, False)
+                finally:
+                    board.pop()
+                if value <= alpha and abs(value) < self.MATE_SCORE - 1000:
+                    self.null_cutoffs += 1
+                    return alpha
 
         # Use sorted order, the move from the table first
         ordered_moves = self.order_moves(board, ply, depth)
+        policy_rel = self.policy_rel  # keep a local copy, the recursion overwrites self.policy_rel
         if tt_move is not None and tt_move in ordered_moves:
             ordered_moves.remove(tt_move)
             ordered_moves.insert(0, tt_move)
+            
+        in_check = board.is_check()
 
         # Player is maximizing player
         if maximizing_player:
             best_value = - float('inf')
             best_move = None
             for index, move in enumerate(ordered_moves):
-                # Pawn push to the 7th rank / promotion: search one ply deeper
                 extension = self._pawn_push_extension(board, move, ply)
-                # Play move
+                reduction = self._lmr_reduction(board, move, index, depth, in_check, extension, policy_rel.get(move))
                 board.push(move)
-                # Calculate new value
                 try:
-                    value = self.alphabeta(board, depth - 1 + extension, alpha, beta, False, ply + 1)
+                    value = self._search_child(board, depth - 1 + extension, reduction, alpha, beta, True, ply, index == 0)
                 finally:
-                    # Reverse move even if the search is interrupted by a timeout
                     board.pop()
+                # (the rest stays unchanged: best_value, alpha, cut-off, break)
+                # (the rest stays: best_value, alpha, cut-off, break)
                 # Evaluate values until the optimal move is determined
                 if value > best_value:
                     best_value = value
@@ -437,16 +564,15 @@ class MinimaxAgent(Agent):
             worst_value = float('inf')
             best_move = None
             for index, move in enumerate(ordered_moves):
-                # Pawn push to the 7th rank / promotion: search one ply deeper
                 extension = self._pawn_push_extension(board, move, ply)
-                # Play move
+                reduction = self._lmr_reduction(board, move, index, depth, in_check, extension, policy_rel.get(move))
                 board.push(move)
-                # Evaluate recursively
                 try:
-                    value = self.alphabeta(board, depth - 1 + extension, alpha, beta, True, ply + 1)
+                    value = self._search_child(board, depth - 1 + extension, reduction, alpha, beta, False, ply, index == 0)
                 finally:
-                    # Reverse move even if the search is interrupted by a timeout
                     board.pop()
+                # (the rest stays unchanged: worst_value, beta, cut-off, break)
+                # (the rest stays: worst_value, beta, cut-off, break)
                 # Evaluate values until the optimal move is determined
                 if value < worst_value:
                     worst_value = value
@@ -638,7 +764,12 @@ class MinimaxAgent(Agent):
         self.killer_moves.clear()
         self.tt.clear() # One table per move; it still works across the iterations of this move
         self.tt_hits = 0
+        self.lmr_reductions = 0
+        self.lmr_researches = 0
         self.history_scores.clear()
+        self.null_cutoffs = 0
+        self.policy_lmr_hits = 0
+        self.pvs_researches = 0
 
         search_board = board.copy(stack=True)
         maximizing_player = True if board.turn == chess.WHITE else False
