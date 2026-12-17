@@ -101,12 +101,18 @@ class MinimaxAgent(Agent):
         self.killer_moves: dict[int, list[Move]] = {}
         self.history_scores: dict[tuple[chess.Color, int, int], int] = {}
         
-                # Late move reductions: late, quiet moves are searched less deep first; False = old behaviour (ablation)
+        # Late move reductions: late, quiet moves are searched less deep first; False = old behaviour (ablation)
         self.use_lmr = True
         self.LMR_MIN_DEPTH = 3     # only at nodes with at least this remaining depth
         self.LMR_MIN_INDEX = 3     # the first 3 moves in the order are always searched at full depth
         self.lmr_reductions = 0    # statistics for the report
         self.lmr_researches = 0
+        
+        # Null-move pruning: give the opponent a free move; if we still beat beta, cut off; False = old behaviour (ablation)
+        self.use_null_move = True
+        self.NULL_MIN_DEPTH = 3
+        self.NULL_MARGIN = 0.01    # pawns: width of the null window
+        self.null_cutoffs = 0      # statistics for the report
 
     # Sort moves in order to make alpha-beta pruning faster
     def order_moves(self, board: Board, ply: int = 0, depth: int | None = None):
@@ -172,6 +178,10 @@ class MinimaxAgent(Agent):
                 - len(board.pieces(piece_type, chess.BLACK))
             )
         return total
+    
+    def _has_non_pawn_material(self, board: Board, color: chess.Color) -> bool:
+        # Pieces other than pawns and the king: without them zugzwang is likely, so no null move
+        return bool(board.occupied_co[color] & ~(board.pawns | board.kings))
 
     def _passed_pawn_bonus(self, board: Board) -> float:
         # White-positive bonus in pawns for passed pawns, halved when an enemy piece blocks the pawn
@@ -373,6 +383,7 @@ class MinimaxAgent(Agent):
         beta: float,
         maximizing_player: bool,
         ply: int = 0,
+        allow_null: bool = True,
     ):
         self.nodes += 1 # Nodes expanded
 
@@ -419,6 +430,34 @@ class MinimaxAgent(Agent):
                         self.tt_hits += 1
                         return tt_score
         alpha_start, beta_start = alpha, beta
+        
+        # Null-move pruning
+        if (
+            self.use_null_move
+            and allow_null
+            and depth >= self.NULL_MIN_DEPTH
+            and not board.is_check()
+            and self._has_non_pawn_material(board, board.turn)
+        ):
+            reduction = 3 if depth >= 6 else 2
+            if maximizing_player and math.isfinite(beta):
+                board.push(Move.null())
+                try:
+                    value = self.alphabeta(board, depth - 1 - reduction, beta - self.NULL_MARGIN, beta, False, ply + 1, False)
+                finally:
+                    board.pop()
+                if value >= beta and abs(value) < self.MATE_SCORE - 1000:
+                    self.null_cutoffs += 1
+                    return beta
+            elif not maximizing_player and math.isfinite(alpha):
+                board.push(Move.null())
+                try:
+                    value = self.alphabeta(board, depth - 1 - reduction, alpha, alpha + self.NULL_MARGIN, True, ply + 1, False)
+                finally:
+                    board.pop()
+                if value <= alpha and abs(value) < self.MATE_SCORE - 1000:
+                    self.null_cutoffs += 1
+                    return alpha
 
         # Use sorted order, the move from the table first
         ordered_moves = self.order_moves(board, ply, depth)
@@ -673,6 +712,7 @@ class MinimaxAgent(Agent):
         self.lmr_reductions = 0
         self.lmr_researches = 0
         self.history_scores.clear()
+        self.null_cutoffs = 0
 
         search_board = board.copy(stack=True)
         maximizing_player = True if board.turn == chess.WHITE else False
