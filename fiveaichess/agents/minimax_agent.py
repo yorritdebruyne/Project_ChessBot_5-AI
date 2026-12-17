@@ -100,6 +100,13 @@ class MinimaxAgent(Agent):
         #       Use chess.polyglot.zobrist_hash(board) as key
         self.killer_moves: dict[int, list[Move]] = {}
         self.history_scores: dict[tuple[chess.Color, int, int], int] = {}
+        
+                # Late move reductions: late, quiet moves are searched less deep first; False = old behaviour (ablation)
+        self.use_lmr = True
+        self.LMR_MIN_DEPTH = 3     # only at nodes with at least this remaining depth
+        self.LMR_MIN_INDEX = 3     # the first 3 moves in the order are always searched at full depth
+        self.lmr_reductions = 0    # statistics for the report
+        self.lmr_researches = 0
 
     # Sort moves in order to make alpha-beta pruning faster
     def order_moves(self, board: Board, ply: int = 0, depth: int | None = None):
@@ -212,6 +219,22 @@ class MinimaxAgent(Agent):
         ):
             return 1
         return 0
+    
+    def _lmr_reduction(self, board: Board, move: Move, index: int, depth: int, in_check: bool, extension: int) -> int:
+        # Call before pushing the move. 0 = search at full depth.
+        if (
+            not self.use_lmr
+            or depth < self.LMR_MIN_DEPTH
+            or index < self.LMR_MIN_INDEX
+            or in_check
+            or extension
+        ):
+            return 0
+        # Captures, promotions, checks and dangerous pawn pushes are never reduced
+        if not self._is_quiet_move(board, move) or self._is_dangerous_pawn_push(board, move):
+            return 0
+        reduction = 2 if (depth >= 6 and index >= 6) else 1
+        return min(reduction, depth - 2)  # the child always keeps at least depth 1
     
     def _is_quiet_move(self, board: Board, move: Move) -> bool:
         return (
@@ -402,22 +425,28 @@ class MinimaxAgent(Agent):
         if tt_move is not None and tt_move in ordered_moves:
             ordered_moves.remove(tt_move)
             ordered_moves.insert(0, tt_move)
+            
+        in_check = board.is_check()
 
         # Player is maximizing player
         if maximizing_player:
             best_value = - float('inf')
             best_move = None
             for index, move in enumerate(ordered_moves):
-                # Pawn push to the 7th rank / promotion: search one ply deeper
                 extension = self._pawn_push_extension(board, move, ply)
-                # Play move
+                reduction = self._lmr_reduction(board, move, index, depth, in_check, extension)
                 board.push(move)
-                # Calculate new value
                 try:
-                    value = self.alphabeta(board, depth - 1 + extension, alpha, beta, False, ply + 1)
+                    value = self.alphabeta(board, depth - 1 + extension - reduction, alpha, beta, False, ply + 1)
+                    if reduction and value > alpha:
+                        # The reduced move surprised us: search it again at full depth
+                        self.lmr_researches += 1
+                        value = self.alphabeta(board, depth - 1 + extension, alpha, beta, False, ply + 1)
+                    elif reduction:
+                        self.lmr_reductions += 1
                 finally:
-                    # Reverse move even if the search is interrupted by a timeout
                     board.pop()
+                # (the rest stays: best_value, alpha, cut-off, break)
                 # Evaluate values until the optimal move is determined
                 if value > best_value:
                     best_value = value
@@ -437,16 +466,19 @@ class MinimaxAgent(Agent):
             worst_value = float('inf')
             best_move = None
             for index, move in enumerate(ordered_moves):
-                # Pawn push to the 7th rank / promotion: search one ply deeper
                 extension = self._pawn_push_extension(board, move, ply)
-                # Play move
+                reduction = self._lmr_reduction(board, move, index, depth, in_check, extension)
                 board.push(move)
-                # Evaluate recursively
                 try:
-                    value = self.alphabeta(board, depth - 1 + extension, alpha, beta, True, ply + 1)
+                    value = self.alphabeta(board, depth - 1 + extension - reduction, alpha, beta, True, ply + 1)
+                    if reduction and value < beta:
+                        self.lmr_researches += 1
+                        value = self.alphabeta(board, depth - 1 + extension, alpha, beta, True, ply + 1)
+                    elif reduction:
+                        self.lmr_reductions += 1
                 finally:
-                    # Reverse move even if the search is interrupted by a timeout
                     board.pop()
+                # (the rest stays: worst_value, beta, cut-off, break)
                 # Evaluate values until the optimal move is determined
                 if value < worst_value:
                     worst_value = value
@@ -638,6 +670,8 @@ class MinimaxAgent(Agent):
         self.killer_moves.clear()
         self.tt.clear() # One table per move; it still works across the iterations of this move
         self.tt_hits = 0
+        self.lmr_reductions = 0
+        self.lmr_researches = 0
         self.history_scores.clear()
 
         search_board = board.copy(stack=True)
