@@ -171,17 +171,49 @@ def player_name(name: str, weights, depth: int, policy=None, controller: str = '
     return f"MinimaxAgent {name} {depth_label}{time_label}"
 
 
+# Switches of Maarten's search parts (attributes of MinimaxAgent), for the Phase 8 ablation table
+SEARCH_SWITCHES = ['tt', 'passed-bonus', 'pawn-push', 'random', 'lmr', 'null-move', 'policy-lmr', 'pvs']
+
+
+def apply_switches(agent: MinimaxAgent, disabled: list[str]) -> MinimaxAgent:
+    # Turn off the named search parts on one agent, the rest stays as in the engine
+    if 'tt' in disabled:
+        agent.use_tt = False
+    if 'passed-bonus' in disabled:
+        agent.use_passed_bonus = False
+    if 'pawn-push' in disabled:
+        agent.use_pawn_push_extension = False
+    # Opening variation off = always the best root move (deterministic)
+    if 'random' in disabled:
+        agent.root_random_margin = 0.0
+    # Selective search (17/12): late move reductions, null-move pruning, policy-guided reductions (E3), principal variation search
+    if 'lmr' in disabled:
+        agent.use_lmr = False
+    if 'null-move' in disabled:
+        agent.use_null_move = False
+    if 'policy-lmr' in disabled:
+        agent.use_policy_lmr = False
+    if 'pvs' in disabled:
+        agent.use_pvs = False
+    return agent
+
+
 def create_players(args):
     # With a clock the clock decides the time per move (no extra cap), otherwise --agent-time seconds per move
     agent_time = 1e9 if args.clock else args.agent_time
     vs_agent_time = 1e9 if args.clock else args.vs_agent_time
     # Show the time per move in the names only when the two sides think a different time
     show_time = not args.clock and args.vs_utility and args.vs_agent_time != args.agent_time
-    player_a = AgentPlayer(player_name(args.utility, args.weights, args.depth, args.policy, args.controller,
-                                       agent_time if show_time else None),
-                           MinimaxAgent(create_utility(args.utility, args.weights), agent_time, depth=args.depth,
-                                        policy=NNPolicy(args.policy) if args.policy else None,
-                                        controller=create_controller(args.controller), max_factor=args.max_factor))
+    name_a = player_name(args.utility, args.weights, args.depth, args.policy, args.controller,
+                         agent_time if show_time else None)
+    # Switched-off search parts go into the name, so the PGN shows which ablation played
+    if args.disable:
+        name_a += ' without ' + ' '.join(args.disable)
+    player_a = AgentPlayer(name_a,
+                           apply_switches(MinimaxAgent(create_utility(args.utility, args.weights), agent_time, depth=args.depth,
+                                                       policy=NNPolicy(args.policy) if args.policy else None,
+                                                       controller=create_controller(args.controller), max_factor=args.max_factor),
+                                          args.disable))
 
     # Our agent against our agent with another utility (or another network, or with/without policy)
     if args.vs_utility:
@@ -536,6 +568,8 @@ if __name__ == '__main__':
     parser.add_argument('--max-factor', type=float, default=None,
                         help='our agent may think up to this factor x its normal budget (default: 3 with a controller, 1 without)')
     parser.add_argument('--vs-max-factor', type=float, default=None, help='same for the --vs-utility agent')
+    parser.add_argument('--disable', nargs='+', choices=SEARCH_SWITCHES, default=[],
+                        help='switch off search parts of our agent for the ablation (tt, passed-bonus, pawn-push, random, lmr, null-move, policy-lmr, pvs)')
     parser.add_argument('--auto-elo', action='store_true',
                         help='adapt Stockfish Elo to estimate our rating (default: NN, 300 games)')
     args = parser.parse_args()
