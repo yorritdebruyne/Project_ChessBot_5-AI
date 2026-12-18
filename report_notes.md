@@ -392,4 +392,17 @@ For the report: a learned component that is fine inside its training distributio
 **Result:** with 15 s both blunders are gone: Qxd5 (-0.80, close to the best h3 -0.52) instead of Nb5 (-3.77), and c3 (+1.75, close to the best Re8 +1.43) instead of Ng4 (+4.68).
 
 **Still open:** at short time (1 s) the search still reaches only depth 3-4 and plays the knight moves: that is the horizon effect, which Maarten is fixing in the search (check extension, checks in quiescence). Measure the two changes separately. Clock check (30+0.5) still to run to confirm nothing changed there.
+
+
+## Phase 8 - Final Elo and what each part is worth (18/12)
+
+**Final engine: ~1890 Elo** (63.1% vs Stockfish 1800 on 30+0.5, 80 games, 95% ~1820-1975). On 08/12 the same measurement gave ~1720, so Maarten's search work since then (check extension, transposition table, quiescence clamp, passed pawns, LMR, null move, policy-guided reductions, PVS) added roughly +170, with wide margins.
+
+**Ablation (each part switched off once, 40 games each, vs Stockfish 1800):**
+- **Clearly real (outside the noise):** the evaluation. Network -> tuned handcrafted: -261 Elo. Network -> hand-picked Combined: -431 Elo. The order hand-picked < tuned < network matches the offline test losses (0.6291 > 0.6127 > 0.5947) and the Phase 6 match (+436 tuned vs Combined).
+- **Probably real:** the think controller (-146 without it, margins just touch). Fits the Phase 5 result (+70 on the clock) and the 14/12 fix. Without the controller the engine also used less time per move (0.88 vs 0.99 s): the controller thinks longer where it matters.
+- **Within the noise (40 games = about +-100 Elo):** selective search (-110), policy-guided reductions E3 (-102), pawn extras (-76), transposition table (+34), the whole policy network (+5). The two policy results even contradict each other (E3 off -102, all of the policy off +5), which shows that 40 games cannot separate effects of this size. Maarten's own self-play tests (17/12, +35 to +70 per part, all within the noise) say the same: none of these parts makes the engine worse, their exact value is not measurable with this many games.
+- **TT without gain:** a possible reason is that the table is cleared before every move (one table per move), so it only helps within one search, and in Python the hashing costs time.
+
+**For the report:** the learned evaluation is the biggest single factor (~+260 vs a tuned handcrafted one, ~+430 vs hand-picked), then the search as a whole (~+435 in the 08/12 ablation), then the think controller (~+70 to +150). Selective-search details and the policy give no measurable gain at this sample size: state that honestly with the margins. Also: the white/black gap of 08/12 (28.7% vs 48.7%) is now the other way round (75% white, 51% black), so it was mostly noise or opening-dependent.
 \r\n

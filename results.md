@@ -317,4 +317,23 @@ fiveaichess/agents/think_controller.py, ApproximateQController.should_continue: 
 |---|---|---|---|---|
 | 13 (white) | Nb5 after 1.7 s, depth 4 | Qxd5 after 5.8 s, depth 5 (depth 6 doesn't fit in 15 s) | Nxd5, depth 3 (workspace) | h3 -0.52 (best), Qxd5 -0.80, Nb5 -3.77, Nxd5 -4.37 |
 | 14 (black) | Ng4 after 0.3 s, depth 3 | c3 after 8.7 s, depth 5 | Ng4, depth 3 (workspace) | Re8 +1.43, c3 +1.75, Ng4 +4.68 |
+
+
+## Phase 8 - Final Elo and ablation table (17-18/12)
+
+Branch phase8-final (631bfb0 = main 6af6204 + match.py --disable switches + scripts/run_phase8.ps1). All matches vs Stockfish UCI_Elo 1800, clock 30+0.5, laptop on the charger, one run after the other (20:52-07:54). Every run changes one part of the full engine (NN v3 + policy + fqi think controller + all search parts). The 40-game runs use the same 20 openings x 2 colours as games 1-40 of the final run. Logs results/phase8_<run>.log, PGNs results/match_20261217_2052.pgn ... match_20261218_0647.pgn. Elo = -400*log10(1/score - 1) vs Stockfish 1800, 95% = +-2 SE on the per-game scores.
+
+| Run | Changed vs full engine | Games | Result | Score | Elo vs SF 1800 (95%) | Diff vs final | White / black | Avg s/move |
+|---|---|---|---|---|---|---|---|---|
+| **final** | - | 80 | +46 =9 -25 | **63.1%** | **+93 (+21 to +175)** | - | 75% / 51% | 0.991 |
+| no_controller | think controller off (fixed time) | 40 | +15 =4 -21 | 42.5% | -53 (-167 to +51) | -146 | 62% / 22% | 0.883 |
+| no_policy_lmr | policy-guided reductions (E3) off | 40 | +14 =11 -15 | 48.8% | -9 (-105 to +87) | -102 | 57% / 40% | 0.979 |
+| tuned_eval | tuned handcrafted eval instead of NN | 40 | +7 =8 -25 | 27.5% | -168 (-298 to -72) | -261 | 38% / 18% | 1.031 |
+| no_selective | LMR + null move + policy LMR + PVS off | 40 | +16 =6 -18 | 47.5% | -17 (-123 to +85) | -110 | 52% / 42% | 1.019 |
+| no_tt | transposition table off | 40 | +22 =10 -8 | 67.5% | +127 (+35 to +241) | +34 | 68% / 68% | 1.023 |
+| no_policy | policy network off (ordering + E3) | 40 | +23 =5 -12 | 63.7% | +98 (-3 to +219) | +5 | 68% / 60% | 1.020 |
+| no_pawn_extras | passed-pawn bonus + pawn-push extension off | 40 | +16 =10 -14 | 52.5% | +17 (-79 to +117) | -76 | 52% / 52% | 0.970 |
+| combined_eval | hand-picked Combined instead of NN | 40 | +1 =8 -31 | 12.5% | -338 (-519 to -239) | -431 | 15% / 10% | 1.086 |
+
+Final run split: games 1-40 68.8% (+137), games 41-80 57.5% (+53). Rating estimate: 1800 + 93 = **~1890 (95% ~1820-1975)**, was ~1720 on 08/12 with the same setting (before check extension, TT, stand-pat clamp, passed pawns, opening variation, LMR, null move, policy LMR, PVS).
 \r\n
